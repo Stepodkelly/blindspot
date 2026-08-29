@@ -1,0 +1,27 @@
+{
+  "name": "@blindspot/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "npm run build && node dist/index.js",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -b --pretty false"
+  },
+  "dependencies": {
+    "@blindspot/contract": "*",
+    "@blindspot/envlab": "*"
+  },
+  "optionalDependencies": {
+    "@blindspot/intake": "*"
+  }
+}

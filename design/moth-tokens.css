@@ -1,0 +1,117 @@
+/**
+ * Moth design tokens, extracted from Stepodkelly/MothMarket (styles.css).
+ *
+ * This is the visual language Blindspot adopts. Copy these custom properties
+ * into packages/ui as the single source of visual truth. No colour, size, or
+ * font may be hardcoded anywhere else.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces — warm, slightly green off-white "paper" */
+  --paper: #f2f3ef;
+  --surface: rgba(252, 252, 249, 0.9);
+  --surface-solid: #fbfbf8;
+  --surface-muted: #eceee9;
+
+  /* Ink */
+  --ink: #252927;
+  --muted: #69706b;
+
+  /* Hairlines. The system separates with lines, not boxes. */
+  --line: #cfd3cc;
+  --line-strong: #aab0a8;
+
+  /* Accents. Used sparingly and never decoratively. */
+  --sage: #68766a;
+  --sage-soft: #dfe5dd;
+  --rust: #886b5e;
+  --error: #9b5f58;
+
+  --shadow: 0 16px 44px rgba(43, 48, 44, 0.08);
+
+  /* Type */
+  --font-body: Inter, ui-sans-serif, system-ui, -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: Georgia, 'Times New Roman', serif;
+
+  --size-h1: 34px;
+  --lh-h1: 1.05;
+  --size-h2: 25px;
+  --lh-h2: 1.15;
+  --size-metric: 23px;
+  --size-display-sm: 19px;
+  --size-body: 14px;
+  --size-label: 12px;
+  --size-meta: 11px;
+  --size-eyebrow: 10px;
+
+  --weight-display: 500;
+  --weight-label: 700;
+  --weight-eyebrow: 800;
+
+  /* Geometry */
+  --radius-panel: 8px;
+  --radius-control: 7px;
+  --radius-chip: 6px;
+  --control-height: 46px;
+  --chip-height: 30px;
+  --row-height: 43px;
+  --panel-padding: 24px;
+
+  /* Blindspot narrows the shell. MothMarket runs 1280px because it is a dense
+     trading dashboard; this is a single-column reading surface. */
+  --shell-width: min(820px, calc(100vw - 40px));
+
+  /* Optional paper texture. MothMarket overlays assets/moth-texture.jpg at
+     0.64 opacity. Absent that asset, leave this at none. */
+  --page-texture: none;
+  --page-texture-opacity: 0.64;
+}
+
+/**
+ * SEMANTIC MAPPING FOR BLINDSPOT
+ *
+ * The status-dot convention already present in MothMarket happens to encode
+ * exactly the rule this product needs: neutral is the default, and colour is
+ * reserved for things that need attention.
+ *
+ *   pass      -> --surface-muted fill, --line-strong border  (no colour)
+ *   fail      -> --error
+ *   simulated -> --rust          (a variant that approximates rather than is)
+ *   error     -> --rust, plus the word "error"; a harness failure is NOT a
+ *                test failure and must never read as one
+ *   untested  -> no dot at all
+ *
+ * Verdict kinds:
+ *   likely_real    -> --ink display type, --error eyebrow
+ *   env_attributed -> --ink display type, --rust eyebrow
+ *   not_proven     -> --muted display type, --sage eyebrow
+ */
+
+/**
+ * COMPONENT NOTES lifted from the source, so the port stays faithful.
+ *
+ * Panel:
+ *   border: 1px solid var(--line-strong); border-radius: var(--radius-panel);
+ *   background: var(--surface); box-shadow: var(--shadow);
+ *   backdrop-filter: blur(12px); padding: var(--panel-padding);
+ *
+ * Disclosure — this is the "keep things under dropdowns" primitive.
+ *   <details class="menu"><summary>Label</summary><div class="menu-panel">
+ *   summary::after renders "+" and flips to "-" when [open].
+ *   summary hides ::-webkit-details-marker, min-height 38px, 13px/650, muted,
+ *   and gains a --line border plus a lighter background on hover and [open].
+ *
+ * Row lists — used for the environment matrix. NOT cards.
+ *   Each row is separated only by border-top: 1px solid var(--line),
+ *   min-height var(--row-height), label at 12px/700 muted on the left,
+ *   state at 11px/700 ink on the right, preceded by a 7px round status dot.
+ *
+ * Eyebrow: 10px, weight 800, uppercase, colour var(--sage), sits above an h1.
+ * Headings: var(--font-display), weight 500, tight leading.
+ * Ghost button: chip height, --line border, translucent white, 10px/800.
+ * Primary button: --ink background, #f8f8f4 text, hover swaps to --sage.
+ * Focus: border-color var(--sage) + 3px rgba(104, 118, 106, 0.12) ring.
+ */

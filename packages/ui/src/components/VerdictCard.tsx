@@ -1,0 +1,136 @@
+import type { Axis, Verdict, VerdictKind } from '@blindspot/contract';
+import { Disclosure } from './Disclosure';
+
+interface VerdictCardProps {
+  verdict: Verdict;
+  axes: Axis[];
+  approvalPending: boolean;
+  posting: boolean;
+  postedUrl: string | null;
+  onApprove: () => void;
+  onCancelApproval: () => void;
+  onRequestPost: () => void;
+}
+
+function eyebrowFor(kind: VerdictKind): { text: string; tone: 'error' | 'rust' | 'sage' } {
+  switch (kind) {
+    case 'likely_real':
+      return { text: 'Likely real', tone: 'error' };
+    case 'env_attributed':
+      return { text: 'Environment-attributed', tone: 'rust' };
+    case 'not_proven':
+      return { text: 'Not proven', tone: 'sage' };
+  }
+}
+
+export function VerdictCard({
+  verdict,
+  axes,
+  approvalPending,
+  posting,
+  postedUrl,
+  onApprove,
+  onCancelApproval,
+  onRequestPost,
+}: VerdictCardProps) {
+  const eyebrow = eyebrowFor(verdict.kind);
+  const simulatedCited = axes.filter(
+    (a) =>
+      a.fidelity === 'simulated' &&
+      (verdict.attributedAxes.includes(a.id) ||
+        verdict.evidence.some(
+          (e) => e.axisId === a.id && e.outcome === 'fail',
+        )),
+  );
+
+  return (
+    <section className="panel panel--verdict" aria-labelledby="verdict-heading">
+      <p className={`eyebrow eyebrow--${eyebrow.tone}`}>{eyebrow.text}</p>
+      <h2
+        id="verdict-heading"
+        className={
+          verdict.kind === 'not_proven'
+            ? 'verdict__statement verdict__statement--muted'
+            : 'verdict__statement'
+        }
+      >
+        {verdict.statement}
+      </h2>
+
+      {simulatedCited.length > 0 ? (
+        <p className="verdict__simulated-note">
+          Simulated evidence:{' '}
+          {simulatedCited.map((a) => a.label).join(', ')}. Approximates the real
+          condition — not a native observation.
+        </p>
+      ) : null}
+
+      {verdict.untestedAxes.length > 0 ? (
+        <div className="verdict__blindspots">
+          <p className="verdict__blindspots-label">Untested</p>
+          <ul className="verdict__blindspots-list">
+            {verdict.untestedAxes.map((axis) => (
+              <li key={axis.id}>
+                <span className="verdict__axis-name">{axis.label}</span>
+                <span className="verdict__axis-reason">{axis.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="muted">No untested axes in the registry for this run.</p>
+      )}
+
+      <Disclosure summary="Evidence summary">
+        <p className="muted">
+          {verdict.evidence.length} run
+          {verdict.evidence.length === 1 ? '' : 's'} · kind{' '}
+          <span className="mono-line">{verdict.kind}</span>
+          {verdict.attributedAxes.length > 0
+            ? ` · attributed: ${verdict.attributedAxes.join(', ')}`
+            : ''}
+        </p>
+      </Disclosure>
+
+      <div className="verdict__actions">
+        {postedUrl ? (
+          <p className="muted">
+            Posted:{' '}
+            <a href={postedUrl} target="_blank" rel="noreferrer">
+              {postedUrl}
+            </a>
+          </p>
+        ) : approvalPending ? (
+          <p className="approval-line" role="group" aria-label="Confirm posting finding">
+            <span className="approval-line__prompt">
+              Post this finding to the source issue? This cannot be undone.
+            </span>{' '}
+            <button
+              type="button"
+              className="text-btn text-btn--error"
+              onClick={onApprove}
+              disabled={posting}
+            >
+              {posting ? 'Posting…' : 'Post'}
+            </button>
+            <span className="approval-line__sep" aria-hidden="true">
+              /
+            </span>
+            <button
+              type="button"
+              className="text-btn"
+              onClick={onCancelApproval}
+              disabled={posting}
+            >
+              Cancel
+            </button>
+          </p>
+        ) : (
+          <button type="button" className="text-btn" onClick={onRequestPost}>
+            Post finding…
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

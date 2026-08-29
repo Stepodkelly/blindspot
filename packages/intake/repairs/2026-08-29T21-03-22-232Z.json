@@ -1,0 +1,60 @@
+{
+  "at": "2026-08-29T21:03:22.232Z",
+  "host": "status.hashicorp.com",
+  "snapshotPath": "/Users/stephenkelly/Projects/Test io/packages/intake/snapshots/status.hashicorp.com-2026-08-29T21-03-22-227Z.html",
+  "failure": {
+    "reason": "no_match",
+    "detail": "Selectors missed fields: observed, expected, steps",
+    "snapshotPath": "/Users/stephenkelly/Projects/Test io/packages/intake/snapshots/status.hashicorp.com-2026-08-29T21-03-22-227Z.html"
+  },
+  "method": "heuristic",
+  "previousVersion": "1.0.0",
+  "newVersion": "1.0.1",
+  "previousFields": {
+    "observed": {
+      "selector": "broken-p.BROKEN_observed",
+      "regex": null
+    },
+    "expected": {
+      "selector": "broken-p.BROKEN_expected"
+    },
+    "steps": {
+      "selector": "broken-ol.BROKEN_repro-steps li",
+      "multi": true
+    },
+    "versionHints": {
+      "selector": "broken-p.BROKEN_version-hints",
+      "split": ";|,"
+    },
+    "envHints": {
+      "selector": "broken-p.BROKEN_env-hints",
+      "split": "\\."
+    }
+  },
+  "newFields": {
+    "observed": {
+      "selector": "p.observed",
+      "regex": null
+    },
+    "expected": {
+      "selector": "p.expected",
+      "regex": null
+    },
+    "steps": {
+      "selector": "ol.repro-steps li",
+      "regex": null,
+      "multi": true
+    },
+    "versionHints": {
+      "selector": "p.version-hints",
+      "regex": null,
+      "split": ";|,"
+    },
+    "envHints": {
+      "selector": "p.env-hints",
+      "regex": null,
+      "split": "\\."
+    }
+  },
+  "why": "Heuristic repair from labels / JSON-LD / microdata / lists; validated against snapshot"
+}

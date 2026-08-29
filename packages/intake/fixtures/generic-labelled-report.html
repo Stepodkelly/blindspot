@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Generic bug report — no semantic classes</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Report",
+    "name": "Upload hangs on large files",
+    "description": "Uploading a 200MB artifact stalls at 47% with no error toast."
+  }
+  </script>
+</head>
+<body>
+  <article>
+    <h1>Upload hangs on large files</h1>
+
+    <h2>What we observed</h2>
+    <p>
+      Uploading a 200MB artifact stalls at 47% with no error toast. Network tab
+      shows the PUT sitting in pending until the gateway closes it.
+    </p>
+
+    <h2>Expected behaviour</h2>
+    <p>
+      Upload should complete within 60s or surface a visible timeout error with
+      a retry action.
+    </p>
+
+    <h2>Steps to reproduce</h2>
+    <ol>
+      <li>Open the artifacts page while signed in.</li>
+      <li>Choose a file larger than 100MB.</li>
+      <li>Click Upload and wait without switching tabs.</li>
+    </ol>
+
+    <dl>
+      <dt>Versions affected</dt>
+      <dd>Web UI 3.4.1; CLI 2.9.0; API gateway 1.12.</dd>
+      <dt>Environment</dt>
+      <dd>Chrome 128 on macOS 14. Region us-west-2. No corporate proxy.</dd>
+    </dl>
+  </article>
+</body>
+</html>

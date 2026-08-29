@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Incident — API latency elevated in us-east-1 — HashiCorp Status</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Report",
+    "name": "API latency elevated in us-east-1",
+    "description": "Customers reported elevated API latency and intermittent 504 responses when creating workspaces in us-east-1."
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <h1 class="incident-title">API latency elevated in us-east-1</h1>
+    <p class="incident-status" data-status="investigating">Investigating</p>
+  </header>
+
+  <main class="incident-body">
+    <section class="incident-impact" aria-label="Impact">
+      <h2>What we observed</h2>
+      <p class="observed" itemprop="description">
+        Customers reported elevated API latency and intermittent 504 responses when creating
+        workspaces via the Terraform Cloud API in us-east-1. Dashboard loads exceeded 30s;
+        CLI `terraform apply` hung at plan upload.
+      </p>
+    </section>
+
+    <section class="incident-expected" aria-label="Expected">
+      <h2>Expected behaviour</h2>
+      <p class="expected">
+        Workspace create and plan upload should complete within normal SLOs (&lt;2s p99 API,
+        dashboard interactive within 3s). No 504s under ordinary load.
+      </p>
+    </section>
+
+    <section class="incident-updates" aria-label="Updates">
+      <h2>Timeline / steps to reproduce</h2>
+      <ol class="repro-steps">
+        <li>Sign in to Terraform Cloud targeting the us-east-1 region.</li>
+        <li>Create a new workspace or trigger a speculative plan via the API.</li>
+        <li>Observe request latency &gt;30s or HTTP 504 from the edge.</li>
+        <li>Confirm the same call succeeds when routed to us-west-2.</li>
+      </ol>
+    </section>
+
+    <aside class="incident-meta">
+      <p class="version-hints">
+        Affects Terraform Cloud API v2; Terraform CLI 1.5–1.9; provider hashicorp/tfe &gt;= 0.48.
+      </p>
+      <p class="env-hints">
+        Region: us-east-1. Locale-independent. Reproduced on macOS and Linux runners.
+        No proxy required. Stack depth and file-descriptor limits unrelated.
+      </p>
+    </aside>
+  </main>
+</body>
+</html>
