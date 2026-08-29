@@ -26,15 +26,14 @@ configurations actually completed.
 
 ## How it works
 
-Intake pulls a live bug report through Bright Data and extracts a structured
-brief. When the page structure changes underneath it, the agent repairs its own
-extractor in a sandbox and re-fetches rather than failing.
+Intake pulls a live bug report and extracts a structured brief. When the page
+structure changes underneath it, the agent rewrites its own extraction
+selectors, re-fetches, and records the repair rather than failing silently.
 
-Execution fans out across the axis registry. Locale, timezone, thread stack
-size, runtime version, and network egress are varied one at a time. Network
-egress uses Bright Data's residential and mobile proxies, which means "the
-network" is a real experimental variable rather than a datacenter IP pretending
-to be the world.
+Execution fans out across the axis registry, varying one declared variable at a
+time. Locale, timezone, and thread stack size run today. Network egress is
+declared and wired for residential proxies but inert without a credential, and
+every verdict says so rather than quietly omitting the axis.
 
 The verdict is a pure function over the results and the registry. Nothing
 irreversible happens without a human approval step.
@@ -49,8 +48,14 @@ irreversible happens without a human approval step.
 | `packages/ui` | Three-card interface. |
 | `corpus/` | Repro scripts that each fail on exactly one axis. |
 
-Built on [TrueForge](https://github.com/truefoundry/trueforge) for the agent
-loop, subagents, and approval gates.
+`packages/envlab` exposes its tool surface over MCP so the axis registry,
+matrix runner, and verdict engine can be driven by an agent harness such as
+[TrueForge](https://github.com/truefoundry/trueforge). The posting tool is the
+only irreversible action and is designed to sit behind a harness approval gate.
+
+**Not yet wired to a harness.** The MCP server is real and the approval
+boundary is real, but nothing currently drives them through TrueForge. Saying
+otherwise would be the same defect this project exists to catch.
 
 ## Scope, stated plainly
 
