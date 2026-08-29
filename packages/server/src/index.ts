@@ -3,6 +3,7 @@
  *
  *   GET  /api/health
  *   GET  /api/axes
+ *   GET  /api/repros
  *   POST /api/intake
  *   POST /api/matrix
  *   POST /api/finding

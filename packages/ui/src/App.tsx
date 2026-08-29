@@ -5,7 +5,7 @@ import { MatrixCard } from './components/MatrixCard';
 import { VerdictCard } from './components/VerdictCard';
 import { Disclosure } from './components/Disclosure';
 import * as api from './data';
-import type { HealthStatus } from './data';
+import type { CorpusRepro, HealthStatus } from './data';
 
 interface SourceState {
   brief: ReproBrief;
@@ -17,6 +17,10 @@ interface SourceState {
 export function App() {
   const [url, setUrl] = useState('');
   const [demoFixtures, setDemoFixtures] = useState(false);
+  const [intakeFixture, setIntakeFixture] = useState(false);
+  const [corpusRepros, setCorpusRepros] = useState<CorpusRepro[]>([]);
+  const [corpusReproId, setCorpusReproId] = useState('');
+  const [reprosError, setReprosError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'extract' | 'matrix' | 'post' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<SourceState | null>(null);
@@ -38,29 +42,49 @@ export function App() {
     setApprovalPending(false);
     setPostedUrl(null);
     setError(null);
+    setCorpusReproId('');
+    setCorpusRepros([]);
+    setReprosError(null);
   }, [demoFixtures]);
 
   useEffect(() => {
     if (demoFixtures) {
       setHealth(null);
       setHealthError(null);
+      setCorpusRepros([]);
+      setCorpusReproId('');
+      setReprosError(null);
       return;
     }
     let cancelled = false;
     void (async () => {
       try {
-        const status = await api.fetchHealth();
-        if (!cancelled) {
-          setHealth(status);
-          setHealthError(null);
-        }
+        const [status, reproList] = await Promise.all([
+          api.fetchHealth(),
+          api.listRepros(),
+        ]);
+        if (cancelled) return;
+        setHealth(status);
+        setHealthError(null);
+        setCorpusRepros(reproList.repros);
+        setReprosError(null);
+        setCorpusReproId((current) => {
+          if (current && reproList.repros.some((r) => r.id === current)) {
+            return current;
+          }
+          return '';
+        });
       } catch (err) {
-        if (!cancelled) {
-          setHealth(null);
-          setHealthError(
-            err instanceof Error ? err.message : 'Health check failed',
-          );
-        }
+        if (cancelled) return;
+        setHealth(null);
+        setHealthError(
+          err instanceof Error ? err.message : 'Health check failed',
+        );
+        setCorpusRepros([]);
+        setCorpusReproId('');
+        setReprosError(
+          err instanceof Error ? err.message : 'Failed to load corpus repros',
+        );
       }
     })();
     return () => {
@@ -78,7 +102,9 @@ export function App() {
     setSource(null);
     setAxes([]);
     try {
-      const extracted = await api.extractBrief(targetUrl);
+      const extracted = await api.extractBrief(targetUrl, {
+        fixture: !demoFixtures && intakeFixture ? true : undefined,
+      });
       const listed = await api.listAxes(extracted.brief.sourceUrl);
       setSource(extracted);
       setAxes(listed.axes);
@@ -108,14 +134,23 @@ export function App() {
     setPostedUrl(null);
     try {
       const exercised = axes.filter((a) => a.exercised).map((a) => a.id);
+      const reproId = demoFixtures
+        ? source.brief.sourceUrl
+        : corpusReproId.trim();
+      if (!reproId) {
+        throw new Error('Select a corpus repro before running the matrix.');
+      }
       const matrix = await api.runMatrix({
-        reproId: source.brief.sourceUrl,
+        reproId,
         axisIds: exercised.length > 0 ? exercised : undefined,
       });
       setResults(matrix.results);
       setVerdict(matrix.verdict);
     } catch (err) {
+      // Keep results/verdict null — never leave a stale conclusion after failure.
       setError(err instanceof Error ? err.message : 'Matrix run failed');
+      setResults(null);
+      setVerdict(null);
     } finally {
       setBusy(null);
     }
@@ -141,6 +176,8 @@ export function App() {
   }
 
   const demos = api.listDemoSources();
+  const matrixDisabled =
+    busy === 'matrix' || (!demoFixtures && !corpusReproId);
 
   return (
     <div className="shell">
@@ -182,6 +219,21 @@ export function App() {
           silent fallback
         </span>
       </label>
+
+      {!demoFixtures ? (
+        <label className="demo-toggle">
+          <input
+            type="checkbox"
+            checked={intakeFixture}
+            onChange={(e) => setIntakeFixture(e.target.checked)}
+          />
+          <span>
+            Use saved intake HTML fixture — sends{" "}
+            <span className="mono-line">fixture:true</span> to{" "}
+            <span className="mono-line">/api/intake</span>
+          </span>
+        </label>
+      ) : null}
 
       {!demoFixtures ? (
         <section className="health" aria-label="Backend capability">
@@ -287,11 +339,43 @@ export function App() {
               repairHistory={source.repairHistory}
             />
             <div className="run-row">
+              {!demoFixtures ? (
+                <label className="corpus-field" htmlFor="corpus-repro">
+                  <span className="intake__label">Corpus repro</span>
+                  {reprosError ? (
+                    <p className="error-line">{reprosError}</p>
+                  ) : (
+                    <select
+                      id="corpus-repro"
+                      className="corpus-field__input"
+                      value={corpusReproId}
+                      onChange={(e) => {
+                        setCorpusReproId(e.target.value);
+                        setResults(null);
+                        setVerdict(null);
+                        setError(null);
+                      }}
+                      disabled={corpusRepros.length === 0 || busy === 'matrix'}
+                    >
+                      <option value="" disabled>
+                        {corpusRepros.length === 0
+                          ? 'Loading corpus…'
+                          : 'Select a repro'}
+                      </option>
+                      {corpusRepros.map((repro) => (
+                        <option key={repro.id} value={repro.id}>
+                          {repro.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </label>
+              ) : null}
               <button
                 type="button"
                 className="text-btn text-btn--strong"
                 onClick={() => void onRunMatrix()}
-                disabled={busy === 'matrix'}
+                disabled={matrixDisabled}
               >
                 {busy === 'matrix' ? 'Running matrix…' : 'Run matrix'}
               </button>
@@ -303,7 +387,7 @@ export function App() {
           <p className="muted">Matrix running — previous verdict cleared.</p>
         ) : null}
 
-        {results && results.length > 0 ? (
+        {results !== null ? (
           <MatrixCard axes={axes} results={results} />
         ) : null}
 

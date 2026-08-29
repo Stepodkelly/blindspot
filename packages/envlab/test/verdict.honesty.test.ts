@@ -254,15 +254,18 @@ describe('rule 4 — a harness error is not a program failure', () => {
   });
 
   it('[BUG-A1-03] likely_real is asserted from 1 completed run and 9 harness errors', () => {
-    // Minimal input: one failing run plus nine errors.
-    // Output: kind=likely_real, 'every completed run failed; environment does not
-    // explain the failure.' 90% of the matrix could not run and the hero sentence
-    // says nothing about it. A broken harness now manufactures a proven bug.
+    // Original input kept. Originally: kind=likely_real, 'every completed run
+    // failed; environment does not explain the failure' — 90% of the matrix could
+    // not run and the hero sentence said nothing about it.
+    // Under rule 7 this input has one completed run and one distinct variant, so
+    // the only honest kind is 'reproduced_unattributed', and the statement must
+    // still disclose the nine harness errors.
     const results = [
       mkBaseline('locale', 'C', 'fail'),
       ...Array.from({ length: 9 }, (_, i) => mkResult(`axis${i}`, `v${i}`, 'error')),
     ];
     const v = computeVerdict(results, [mkAxis('locale', true)]);
+    expect(v.kind).toBe('reproduced_unattributed');
     expect(
       v.statement,
       `positive verdict hides 9 harness errors: "${v.statement}"`,
@@ -270,15 +273,14 @@ describe('rule 4 — a harness error is not a program failure', () => {
   });
 
   it('[BUG-A1-02] likely_real is asserted when the baseline never ran', () => {
-    // Minimal input: baseline errored, one variant failed.
-    // Output: kind=likely_real, 'every completed run failed; environment does not
-    // explain the failure.' Exactly one run completed and there is no baseline to
-    // compare against, so "environment does not explain it" is unearned.
+    // Original input kept. Exactly one run completed and it was not a baseline,
+    // so no comparison exists: rule 7 forbids both comparative kinds.
     const results = [
       mkBaseline('locale', 'C', 'error', { stderr: 'locale C unavailable' }),
       mkResult('locale', 'en_US.UTF-8', 'fail'),
     ];
     const v = computeVerdict(results, oneUnexercised);
+    expect(v.kind).toBe('reproduced_unattributed');
     expect(
       v.statement,
       `no baseline completed, yet the verdict rules out the environment: "${v.statement}"`,
@@ -329,7 +331,10 @@ describe('rule 5 — never not_proven when a failure was observed', () => {
     it(`[HOLDS] ${name} -> never not_proven`, () => {
       const v = computeVerdict(results, oneUnexercised);
       expect(v.kind).not.toBe('not_proven');
-      expect(['likely_real', 'env_attributed']).toContain(v.kind);
+      // 'reproduced_unattributed' joined this set with the fourth kind: it is the
+      // bucket for "it failed and we could not compare enough environments to say
+      // why", which rule 5 previously had nowhere to put.
+      expect(['likely_real', 'env_attributed', 'reproduced_unattributed']).toContain(v.kind);
     });
   }
 
@@ -375,6 +380,10 @@ describe('rule 6 — no vacuous claims', () => {
       selfContradiction,
       `statement names one configuration as both failing and passing: "${v.statement}"`,
     ).toBeNull();
+    // With the fourth kind available, this input has an honest home: a failure was
+    // observed, one configuration contradicted itself, nothing was compared.
+    expect(v.kind).toBe('reproduced_unattributed');
+    expect(v.attributedAxes).toEqual([]);
   });
 
   it('[BUG-A1-01b] attribution requires two DISTINCT configurations of the axis', () => {
@@ -402,17 +411,20 @@ describe('rule 6 — no vacuous claims', () => {
     expect(
       v.kind,
       `two runs of the identical baseline disagree (flaky repro) yet the verdict is "${v.kind}": "${v.statement}"`,
-    ).not.toBe('env_attributed');
+    ).toBe('reproduced_unattributed');
   });
 
   it('[BUG-A1-04] one lone failing run yields likely_real "environment does not explain the failure"', () => {
-    // Minimal input: a single failing run. Zero environment variation occurred.
-    // Output: kind=likely_real, 'every completed run failed; environment does not
-    // explain the failure.' [x].every(fail) is true for one element just as
-    // [].every() is true for zero — the length guard added for bug 2 stops at 0,
-    // but a positive verdict needs a *comparison*, and n=1 affords none.
+    // Original input kept: a single failing run, zero environment variation.
+    // Originally likely_real. [x].every(fail) is vacuous in the same way
+    // [].every(fail) is — the length guard added for bug 2 stops at 0, and a
+    // comparative claim needs a comparison, which n=1 cannot provide. This is the
+    // input that exposed the taxonomy gap: rule 5 forbade not_proven and rule 6
+    // could not justify likely_real, so no legal kind existed until the fourth
+    // one was added.
     const results = [mkBaseline('locale', 'C', 'fail')];
     const v = computeVerdict(results, oneUnexercised);
+    expect(v.kind).toBe('reproduced_unattributed');
     expect(
       v.statement,
       `single run, nothing varied, yet the environment is ruled out: "${v.statement}"`,
@@ -433,13 +445,15 @@ describe('rule 6 — no vacuous claims', () => {
     const baselines = results.filter((r) => r.isBaseline);
     const outcomes = new Set(baselines.map((r) => r.outcome));
     expect(outcomes.size, 'fixture sanity: baselines must disagree').toBeGreaterThan(1);
-    // Rule 5 forbids not_proven once a failure is seen, so the kind is forced to
-    // be positive. The dishonesty is the sentence. Two baseline runs disagreeing
-    // is either a nondeterministic repro or proof that the base environments are
-    // not equivalent; either way it is direct evidence that something about the
-    // environment matters, and it is reported as
-    //   'environment does not localize the cause.'
-    expect(v.kind).toBe('likely_real');
+    // Two baseline runs disagreeing is either a nondeterministic repro or proof
+    // that the base environments are not equivalent; either way it is direct
+    // evidence that something environmental matters, and it was reported as
+    // 'environment does not localize the cause.'
+    // Under the fourth kind this input is squarely 'reproduced_unattributed':
+    // a failure was observed and the matrix cannot say whether the environment
+    // explains it. Note also that likely_real is defined as "every completed run
+    // failed", which is false here — one run passed.
+    expect(v.kind).toBe('reproduced_unattributed');
     expect(
       v.statement,
       `baseline runs disagree with each other, yet the verdict rules the environment out: "${v.statement}"`,

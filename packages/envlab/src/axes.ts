@@ -7,36 +7,58 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import type { Axis, ProxySpec, UntestedAxis, Ulimits, Variant } from '@blindspot/contract';
-
-/** Dimensions a Variant may differ from its baseline on. Exactly one allowed. */
-type Dimension = 'env' | 'ulimit' | 'proxy' | 'commandPrefix';
-
-function stableStringify(value: unknown): string {
-  if (value === undefined) return 'undefined';
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
-}
-
-function envEqual(a?: Record<string, string>, b?: Record<string, string>): boolean {
-  return stableStringify(a ?? {}) === stableStringify(b ?? {});
-}
-
-function ulimitEqual(a?: Ulimits, b?: Ulimits): boolean {
-  return stableStringify(a ?? {}) === stableStringify(b ?? {});
-}
+import type {
+  Axis,
+  MatrixSkipContext,
+  ProxySpec,
+  UntestedAxis,
+  Ulimits,
+  Variant,
+} from '@blindspot/contract';
 
 function proxyEqual(a?: ProxySpec, b?: ProxySpec): boolean {
-  return stableStringify(a ?? null) === stableStringify(b ?? null);
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.provider === b.provider && a.type === b.type && a.geo === b.geo;
 }
 
-function differingDimensions(baseline: Variant, variant: Variant): Dimension[] {
-  const diffs: Dimension[] = [];
-  if (!envEqual(baseline.env, variant.env)) diffs.push('env');
-  if (!ulimitEqual(baseline.ulimit, variant.ulimit)) diffs.push('ulimit');
+/** Dimensions / variables a Variant may override — exactly one total. */
+type UlimitField = 'stackKb' | 'memKb' | 'nofile';
+
+function envKeyDiffs(
+  baseline?: Record<string, string>,
+  variant?: Record<string, string>,
+): string[] {
+  const a = baseline ?? {};
+  const b = variant ?? {};
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  const changed: string[] = [];
+  for (const k of keys) {
+    if ((a[k] ?? undefined) !== (b[k] ?? undefined)) changed.push(`env.${k}`);
+  }
+  return changed;
+}
+
+function ulimitFieldDiffs(baseline?: Ulimits, variant?: Ulimits): string[] {
+  const fields: UlimitField[] = ['stackKb', 'memKb', 'nofile'];
+  const changed: string[] = [];
+  for (const f of fields) {
+    if ((baseline?.[f] ?? undefined) !== (variant?.[f] ?? undefined)) {
+      changed.push(`ulimit.${f}`);
+    }
+  }
+  return changed;
+}
+
+/**
+ * Count every changed variable (per env key, per ulimit field, proxy,
+ * commandPrefix). Exactly one may differ — category-level equality is not enough.
+ */
+function differingVariables(baseline: Variant, variant: Variant): string[] {
+  const diffs: string[] = [
+    ...envKeyDiffs(baseline.env, variant.env),
+    ...ulimitFieldDiffs(baseline.ulimit, variant.ulimit),
+  ];
   if (!proxyEqual(baseline.proxy, variant.proxy)) diffs.push('proxy');
   if ((baseline.commandPrefix ?? '') !== (variant.commandPrefix ?? '')) {
     diffs.push('commandPrefix');
@@ -46,18 +68,42 @@ function differingDimensions(baseline: Variant, variant: Variant): Dimension[] {
 
 /**
  * Reject any Variant that differs from its axis baseline along more than one
- * dimension. Also reject variants that differ on zero dimensions (no-ops).
+ * variable. Also reject no-ops, empty variant lists on exercised axes,
+ * duplicate axis ids, and variant ids that collide with the baseline.
  */
 export function validateRegistry(axes: Axis[]): void {
+  const seenIds = new Set<string>();
   for (const axis of axes) {
+    if (seenIds.has(axis.id)) {
+      throw new Error(
+        `Duplicate axis id "${axis.id}": every registry.find() returns the first match, ` +
+          `so later fidelity/exercised flags are unreachable.`,
+      );
+    }
+    seenIds.add(axis.id);
+
+    if (axis.exercised && axis.variants.length === 0) {
+      throw new Error(
+        `Axis "${axis.id}" is marked exercised but declares no variants; ` +
+          `it can never localize a failure.`,
+      );
+    }
+
+    const baselineIds = new Set([axis.baseline.id]);
     for (const variant of axis.variants) {
-      const diffs = differingDimensions(axis.baseline, variant);
+      if (baselineIds.has(variant.id)) {
+        throw new Error(
+          `Axis "${axis.id}" variant id "${variant.id}" collides with the baseline id; ` +
+            `attribution sentences become self-contradictory.`,
+        );
+      }
+      const diffs = differingVariables(axis.baseline, variant);
       if (diffs.length !== 1) {
         throw new Error(
-          `Axis "${axis.id}" variant "${variant.id}" violates single-dimension invariant: ` +
+          `Axis "${axis.id}" variant "${variant.id}" violates single-dimension / single-variable invariant: ` +
             `differs from baseline on [${diffs.join(', ') || 'nothing'}] ` +
-            `(expected exactly one of env|ulimit|proxy|commandPrefix). ` +
-            `Two-axis variants make attribution dishonest.`,
+            `(expected exactly one changed env key, ulimit field, proxy, or commandPrefix). ` +
+            `Two-variable variants make attribution dishonest.`,
         );
       }
     }
@@ -416,6 +462,25 @@ export function axesForRepro(
     }
   }
   return getExercisedAxes(axisIds);
+}
+
+/**
+ * Build skip context when axesForRepro returned [] because the repro's
+ * expected axis is declared but not exercised. Callers pass this as the
+ * optional third argument to computeVerdict.
+ */
+export function matrixSkipContext(
+  repro: { expectedAxis: string | null },
+  selectedAxes: Axis[],
+): MatrixSkipContext | undefined {
+  if (selectedAxes.length > 0) return undefined;
+  if (!repro.expectedAxis) return undefined;
+  const expected = registry.find((a) => a.id === repro.expectedAxis);
+  if (!expected || expected.exercised) return undefined;
+  return {
+    expectedAxis: expected.id,
+    reason: reasonForAxis(expected),
+  };
 }
 
 export function getExercisedAxes(axisIds?: string[]): Axis[] {

@@ -119,8 +119,27 @@ export interface ReproSpec {
 // ---------------------------------------------------------------------------
 
 export type VerdictKind =
-  /** Every completed run failed. No single axis explains it. */
+  /**
+   * Every completed run failed, across at least two distinct variants.
+   * No single axis explains it.
+   *
+   * This is a COMPARATIVE claim and requires an actual comparison. It may
+   * never be returned when only one configuration completed.
+   */
   | 'likely_real'
+  /**
+   * A failure was observed, but the matrix cannot say whether the environment
+   * explains it. Reached when too few runs completed, when only one distinct
+   * variant completed, or when the same configuration both passed and failed.
+   *
+   * This kind exists because the other three assume a matrix that actually
+   * ran. Without it, a single failing run has to be filed as either
+   * 'not_proven' (denying observed evidence, breaking rule 5) or 'likely_real'
+   * (asserting the environment is not responsible, when nothing was compared).
+   * Both are lies. "It failed and we could not test enough environments to say
+   * why" is the true answer, and the product needs a way to give it.
+   */
+  | 'reproduced_unattributed'
   /**
    * Changing exactly one axis changed the outcome.
    *
@@ -151,6 +170,20 @@ export interface Verdict {
 }
 
 /**
+ * Optional context when the harness deliberately ran no axes.
+ *
+ * Distinguishes "expected axis unavailable, unrelated axes withheld on purpose"
+ * from "zero runs because everything is broken." Without it, an empty results
+ * array forces computeVerdict to invent an explanation from silence.
+ */
+export interface MatrixSkipContext {
+  /** Axis the repro targets, e.g. "network". */
+  expectedAxis: string;
+  /** Why that axis was not exercised (and why the matrix was empty). */
+  reason: string;
+}
+
+/**
  * Pure. No I/O, no clock, no model calls.
  *
  * Honesty rules enforced here and asserted in tests:
@@ -163,7 +196,8 @@ export interface Verdict {
  *  5. Never return 'not_proven' when a failure was observed. Under-reporting a
  *     real reproduction is the worst error this product can make — it is the
  *     precise inverse of its thesis. If something failed, the verdict is
- *     'likely_real' or 'env_attributed', never 'not_proven'.
+ *     'likely_real', 'env_attributed', or 'reproduced_unattributed' — never
+ *     'not_proven'.
  *  6. NO VACUOUS CLAIMS. A positive verdict requires positive evidence.
  *     `[].every(...)` is `true`, so any "everything failed" test must first
  *     assert that something actually ran. Zero completed runs is 'not_proven',
@@ -171,16 +205,35 @@ export interface Verdict {
  *     implying a clean result. An empty matrix is the absence of evidence, and
  *     a system that manufactures a conclusion from it is worse than useless
  *     here — inventing findings is the one thing this product must never do.
+ *  7. A comparative verdict requires a comparison. Both 'likely_real' and
+ *     'env_attributed' assert something about the environment's role, and
+ *     neither may be returned unless at least two distinct variants actually
+ *     completed.
  *
- * Decision procedure, over completed runs only (pass | fail, never error):
- *  - Nothing completed                 -> 'not_proven' (nothing was executed)
- *  - No failures anywhere              -> 'not_proven'
- *  - Some axis has runs that disagree  -> 'env_attributed', naming those axes
- *  - Everything that completed failed  -> 'likely_real'
+ * Decision procedure, over completed runs only (pass | fail, never error).
+ * Evaluate in order; the guards on the last case are what keep it honest:
+ *
+ *  - Nothing completed                    -> 'not_proven' (nothing executed)
+ *  - No failures anywhere                 -> 'not_proven'
+ *  - A failure, but fewer than 2 completed
+ *    runs, or only 1 distinct variant, or
+ *    one variant both passed and failed   -> 'reproduced_unattributed'
+ *  - Two distinct variants of one axis
+ *    disagree                             -> 'env_attributed', naming them
+ *  - Every completed run failed, across
+ *    at least 2 distinct variants         -> 'likely_real'
+ *
+ * Optional third argument `skip`: when the matrix was deliberately empty
+ * because the repro's expected axis is not exercised (e.g. geo-http with
+ * BRIGHTDATA_PROXY_URL unset), pass `{ expectedAxis, reason }`. The statement
+ * and untested list then name that axis and reason, and do not claim that
+ * unrelated exercised axes were "unavailable." Two-argument callers are
+ * unchanged.
  */
 export declare function computeVerdict(
   results: RunResult[],
   registry: Axis[],
+  skip?: MatrixSkipContext,
 ): Verdict;
 
 // ---------------------------------------------------------------------------

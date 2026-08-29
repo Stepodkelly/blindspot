@@ -12,14 +12,29 @@ interface VerdictCardProps {
   onRequestPost: () => void;
 }
 
-function eyebrowFor(kind: VerdictKind): { text: string; tone: 'error' | 'rust' | 'sage' } {
+function eyebrowFor(kind: VerdictKind): {
+  text: string;
+  tone: 'error' | 'rust' | 'sage';
+  statement: 'full' | 'held' | 'muted';
+} {
   switch (kind) {
     case 'likely_real':
-      return { text: 'Likely real', tone: 'error' };
+      return { text: 'Likely real', tone: 'error', statement: 'full' };
+    case 'reproduced_unattributed':
+      // Failure observed (error eyebrow) but no comparative claim (held hero).
+      return {
+        text: 'Reproduced, unattributed',
+        tone: 'error',
+        statement: 'held',
+      };
     case 'env_attributed':
-      return { text: 'Environment-attributed', tone: 'rust' };
+      return {
+        text: 'Environment-attributed',
+        tone: 'rust',
+        statement: 'full',
+      };
     case 'not_proven':
-      return { text: 'Not proven', tone: 'sage' };
+      return { text: 'Not proven', tone: 'sage', statement: 'muted' };
   }
 }
 
@@ -34,6 +49,7 @@ export function VerdictCard({
   onRequestPost,
 }: VerdictCardProps) {
   const eyebrow = eyebrowFor(verdict.kind);
+  const nondeterministic = /nondeterministic/i.test(verdict.statement);
   const simulatedCited = axes.filter(
     (a) =>
       a.fidelity === 'simulated' &&
@@ -43,19 +59,26 @@ export function VerdictCard({
         )),
   );
 
+  const statementClass =
+    eyebrow.statement === 'muted'
+      ? 'verdict__statement verdict__statement--muted'
+      : eyebrow.statement === 'held'
+        ? 'verdict__statement verdict__statement--held'
+        : 'verdict__statement';
+
   return (
     <section className="panel panel--verdict" aria-labelledby="verdict-heading">
       <p className={`eyebrow eyebrow--${eyebrow.tone}`}>{eyebrow.text}</p>
-      <h2
-        id="verdict-heading"
-        className={
-          verdict.kind === 'not_proven'
-            ? 'verdict__statement verdict__statement--muted'
-            : 'verdict__statement'
-        }
-      >
+      <h2 id="verdict-heading" className={statementClass}>
         {verdict.statement}
       </h2>
+
+      {nondeterministic ? (
+        <p className="verdict__finding-note">
+          Nondeterministic reproduction — the same configuration both passed and
+          failed. That is a finding, not a harness error.
+        </p>
+      ) : null}
 
       {simulatedCited.length > 0 ? (
         <p className="verdict__simulated-note">

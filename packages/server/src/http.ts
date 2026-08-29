@@ -19,11 +19,16 @@ import type {
 import {
   axesForRepro,
   computeVerdict,
-  defaultReproSpec,
+  matrixSkipContext,
   postFinding,
   registry,
   runMatrix,
 } from '@blindspot/envlab';
+import {
+  listCorpusRepros,
+  listKnownReproIds,
+  resolveCorpusRepro,
+} from './corpus.js';
 import { buildHealth } from './health.js';
 import { runIntake } from './intake.js';
 
@@ -32,6 +37,7 @@ const VITE_ORIGIN = 'http://localhost:5173';
 export interface ApiErrorBody {
   error: string;
   detail: string;
+  knownReproIds?: string[];
 }
 
 function setCors(res: ServerResponse): void {
@@ -56,8 +62,9 @@ function sendError(
   status: number,
   error: string,
   detail: string,
+  extra?: Omit<ApiErrorBody, 'error' | 'detail'>,
 ): void {
-  sendJson(res, status, { error, detail } satisfies ApiErrorBody);
+  sendJson(res, status, { error, detail, ...extra } satisfies ApiErrorBody);
 }
 
 async function readJson(req: IncomingMessage): Promise<unknown> {
@@ -99,6 +106,7 @@ function looksLikeVerdict(value: unknown): value is Verdict {
   if (!isRecord(value)) return false;
   return (
     (value.kind === 'likely_real' ||
+      value.kind === 'reproduced_unattributed' ||
       value.kind === 'env_attributed' ||
       value.kind === 'not_proven') &&
     Array.isArray(value.attributedAxes) &&
@@ -122,6 +130,25 @@ async function handleIntake(
     sendError(res, 400, 'invalid_request', 'Body must include a non-empty string url');
     return;
   }
+  const url = body.url.trim();
+  // Reject non-URLs before calling intake — a typo'd path must not look like
+  // a successful ExtractionFailure / brief.
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      sendError(
+        res,
+        400,
+        'invalid_url',
+        `url must be http(s); got protocol "${parsed.protocol}"`,
+      );
+      return;
+    }
+  } catch {
+    sendError(res, 400, 'invalid_url', `url is not a valid absolute URL: ${url}`);
+    return;
+  }
+
   const simulateBreak =
     body.simulateBreak === true || body.simulateBreak === 'true';
   let fixture: boolean | string | undefined;
@@ -132,11 +159,12 @@ async function handleIntake(
 
   try {
     const result = await runIntake({
-      url: body.url.trim(),
+      url,
       simulateBreak,
       ...(fixture !== undefined ? { fixture } : {}),
     });
     // Domain failure (ExtractionFailure) is a real result, not an HTTP error.
+    // Unknown hosts are intentional intake territory: stub + repair, not 404.
     sendJson(res, 200, result);
   } catch (err) {
     const code =
@@ -152,6 +180,15 @@ async function handleIntake(
   }
 }
 
+async function handleRepros(res: ServerResponse): Promise<void> {
+  const repros = listCorpusRepros().map((r) => ({
+    id: r.id,
+    label: r.label,
+    expectedAxis: r.expectedAxis,
+  }));
+  sendJson(res, 200, { repros });
+}
+
 async function handleMatrix(
   req: IncomingMessage,
   res: ServerResponse,
@@ -163,6 +200,20 @@ async function handleMatrix(
       400,
       'invalid_request',
       'Body must include a non-empty string reproId (corpus id, e.g. locale-sort)',
+      { knownReproIds: listKnownReproIds() },
+    );
+    return;
+  }
+
+  const reproId = body.reproId.trim();
+  const repro = resolveCorpusRepro(reproId);
+  if (!repro) {
+    sendError(
+      res,
+      404,
+      'unknown_repro',
+      `No corpus repro "${reproId}". Pass a corpus id from knownReproIds, not a bug-report URL.`,
+      { knownReproIds: listKnownReproIds() },
     );
     return;
   }
@@ -180,11 +231,14 @@ async function handleMatrix(
   }
 
   try {
-    const repro = defaultReproSpec(body.reproId.trim());
     const axes = axesForRepro(repro, axisIds);
     const results = await runMatrix(repro, axes);
     // Pass engine verdict through unchanged — never invent or default one.
-    const verdict = computeVerdict(results, registry);
+    const verdict = computeVerdict(
+      results,
+      registry,
+      matrixSkipContext(repro, axes),
+    );
     const result: RunMatrixResult = { results, verdict };
     sendJson(res, 200, result);
   } catch (err) {
@@ -295,6 +349,10 @@ async function dispatch(
   }
   if (method === 'GET' && path === '/api/axes') {
     await handleAxes(res);
+    return;
+  }
+  if (method === 'GET' && path === '/api/repros') {
+    await handleRepros(res);
     return;
   }
   if (method === 'POST' && path === '/api/intake') {

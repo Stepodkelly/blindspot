@@ -5,7 +5,7 @@
  * Example: npm run matrix -- locale-sort
  */
 
-import { axesForRepro, registry } from './axes.js';
+import { axesForRepro, matrixSkipContext, registry } from './axes.js';
 import { defaultReproSpec, runMatrix } from './runner.js';
 import { computeVerdict } from './verdict.js';
 
@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   const repro = defaultReproSpec(reproId);
   const axes = axesForRepro(repro, axisIds.length > 0 ? axisIds : undefined);
   const results = await runMatrix(repro, axes);
-  const verdict = computeVerdict(results, registry);
+  const verdict = computeVerdict(results, registry, matrixSkipContext(repro, axes));
 
   const payload = {
     reproId,

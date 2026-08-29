@@ -1,5 +1,6 @@
-# Versioned extractor for status.hashicorp.com
-version: 1.0.0
+# Auto-repaired extractor for status.hashicorp.com
+# version bumped; see repairs/ for provenance
+version: 1.0.2
 host: status.hashicorp.com
 sourceUrlDefault: https://status.hashicorp.com/incidents/api-latency-elevated-us-east-1
 fields:
@@ -7,13 +8,17 @@ fields:
     selector: p.observed
     regex: null
   expected:
-    selector: p.expected
+    selector: section.incident-expected
+    regex: null
   steps:
     selector: ol.repro-steps li
+    regex: null
     multi: true
   versionHints:
     selector: p.version-hints
+    regex: null
     split: ;|,
   envHints:
     selector: p.env-hints
+    regex: null
     split: \.
