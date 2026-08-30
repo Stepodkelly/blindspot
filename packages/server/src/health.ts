@@ -4,8 +4,14 @@
  */
 
 import { existsSync } from 'node:fs';
-import { corpusRoot, registry } from '@blindspot/envlab';
+import {
+  corpusRoot,
+  daytonaConfigured,
+  registry,
+} from '@blindspot/envlab';
 import { intakeCapability } from './intake.js';
+
+export { daytonaConfigured };
 
 export interface HealthStatus {
   ok: true;
@@ -14,6 +20,13 @@ export interface HealthStatus {
     credentialed: boolean;
     /** Which env vars are present (names only — never values). */
     present: string[];
+  };
+  /**
+   * Daytona sandbox credential present. Boolean only — never names beyond
+   * this field, never key material, length, or endpoint detail.
+   */
+  daytona: {
+    configured: boolean;
   };
   exercisedAxes: Array<{ id: string; label: string; fidelity: string }>;
   unexercisedAxes: Array<{ id: string; label: string }>;
@@ -56,6 +69,10 @@ export async function buildHealth(): Promise<HealthStatus> {
     ok: true,
     service: 'blindspot-http',
     brightData: bright,
+    // Same predicate envlab uses for axis exercised flags (trim semantics).
+    daytona: {
+      configured: daytonaConfigured(),
+    },
     exercisedAxes: registry
       .filter((a) => a.exercised)
       .map((a) => ({ id: a.id, label: a.label, fidelity: a.fidelity })),

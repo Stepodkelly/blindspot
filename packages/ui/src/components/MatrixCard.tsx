@@ -1,6 +1,7 @@
 import type { Axis, RunResult } from '@blindspot/contract';
 import { Disclosure } from './Disclosure';
 import { StatusDot, statusDotKind, statusLabel } from './StatusDot';
+import { resolveRunFidelity } from '../fidelity';
 
 interface MatrixCardProps {
   axes: Axis[];
@@ -9,21 +10,15 @@ interface MatrixCardProps {
 
 function resolveMeta(axes: Axis[], result: RunResult) {
   const axis = axes.find((a) => a.id === result.axisId);
-  if (!axis) {
-    return {
-      axisLabel: result.axisId,
-      value: result.variantId,
-      fidelity: 'native' as const,
-    };
-  }
-  const variant =
-    axis.baseline.id === result.variantId
+  const variant = axis
+    ? axis.baseline.id === result.variantId
       ? axis.baseline
-      : axis.variants.find((v) => v.id === result.variantId);
+      : axis.variants.find((v) => v.id === result.variantId)
+    : undefined;
   return {
-    axisLabel: axis.label,
+    axisLabel: axis?.label ?? result.axisId,
     value: variant?.label ?? result.variantId,
-    fidelity: axis.fidelity,
+    fidelity: resolveRunFidelity(result, axis),
   };
 }
 
@@ -43,8 +38,11 @@ export function MatrixCard({ axes, results }: MatrixCardProps) {
         <ul className="matrix">
           {results.map((result) => {
             const meta = resolveMeta(axes, result);
-            const dot = statusDotKind(result.outcome, meta.fidelity);
-            const label = statusLabel(result.outcome, meta.fidelity);
+            // Dots/labels need a fidelity; unknown → treat as native for colour only
+            // (never invents a simulated claim). Audit label still shows when known.
+            const fidelityForStatus = meta.fidelity ?? 'native';
+            const dot = statusDotKind(result.outcome, fidelityForStatus);
+            const label = statusLabel(result.outcome, fidelityForStatus);
             return (
               <li
                 key={`${result.axisId}:${result.variantId}:${result.startedAt}`}
@@ -54,9 +52,6 @@ export function MatrixCard({ axes, results }: MatrixCardProps) {
                   <span className="matrix__axis">
                     {meta.axisLabel}
                     {result.isBaseline ? ' · baseline' : ''}
-                    {meta.fidelity === 'simulated' && result.outcome !== 'fail'
-                      ? ' · simulated'
-                      : ''}
                   </span>
                   <span className="matrix__value">{meta.value}</span>
                   <span className="matrix__state">
@@ -72,6 +67,17 @@ export function MatrixCard({ axes, results }: MatrixCardProps) {
                     >
                       {label}
                     </span>
+                    {meta.fidelity ? (
+                      <span
+                        className={
+                          meta.fidelity === 'simulated'
+                            ? 'matrix__fidelity matrix__fidelity--simulated'
+                            : 'matrix__fidelity'
+                        }
+                      >
+                        {meta.fidelity}
+                      </span>
+                    ) : null}
                   </span>
                 </div>
                 <Disclosure summary="Output">
@@ -90,11 +96,19 @@ export function MatrixCard({ axes, results }: MatrixCardProps) {
                       <dt>Signature</dt>
                       <dd className="mono-line">{result.signature || '—'}</dd>
                     </div>
-                    {meta.fidelity === 'simulated' ? (
+                    {meta.fidelity ? (
                       <div className="meta-grid__wide">
                         <dt>Fidelity</dt>
-                        <dd className="mono-line matrix__fidelity-note">
-                          simulated — approximates the real condition; not native
+                        <dd
+                          className={
+                            meta.fidelity === 'simulated'
+                              ? 'mono-line matrix__fidelity-note'
+                              : 'mono-line'
+                          }
+                        >
+                          {meta.fidelity === 'simulated'
+                            ? 'simulated — approximates the real condition; not native'
+                            : 'native'}
                         </dd>
                       </div>
                     ) : null}

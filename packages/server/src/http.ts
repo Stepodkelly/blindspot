@@ -32,7 +32,8 @@ import {
 import { buildHealth } from './health.js';
 import { runIntake } from './intake.js';
 
-const VITE_ORIGIN = 'http://localhost:5173';
+const VITE_ORIGIN = process.env.BLINDSPOT_UI_ORIGIN ?? 'http://localhost:5173';
+const VITE_ORIGIN_RE = /^http:\/\/localhost:51(?:7[3-9]|8\d)$/;
 
 export interface ApiErrorBody {
   error: string;
@@ -40,8 +41,20 @@ export interface ApiErrorBody {
   knownReproIds?: string[];
 }
 
-function setCors(res: ServerResponse): void {
-  res.setHeader('Access-Control-Allow-Origin', VITE_ORIGIN);
+const corsOriginSlot = new WeakMap<ServerResponse, string>();
+
+function corsOrigin(req: IncomingMessage): string {
+  const requested = req.headers.origin;
+  if (typeof requested === 'string' && VITE_ORIGIN_RE.test(requested)) {
+    return requested;
+  }
+  return VITE_ORIGIN;
+}
+
+function setCors(res: ServerResponse, req?: IncomingMessage): void {
+  const origin = req ? corsOrigin(req) : (corsOriginSlot.get(res) ?? VITE_ORIGIN);
+  corsOriginSlot.set(res, origin);
+  res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   res.setHeader('Access-Control-Max-Age', '86400');
@@ -336,8 +349,9 @@ async function dispatch(
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
+  setCors(res, req);
+
   if (method === 'OPTIONS') {
-    setCors(res);
     res.writeHead(204);
     res.end();
     return;

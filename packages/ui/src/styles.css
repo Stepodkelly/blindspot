@@ -296,6 +296,18 @@ button {
   color: var(--rust);
 }
 
+.matrix__fidelity {
+  font-size: var(--size-meta);
+  font-weight: var(--weight-label);
+  color: var(--muted);
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+}
+
+.matrix__fidelity--simulated {
+  color: var(--rust);
+}
+
 .matrix__fidelity-note {
   color: var(--rust);
 }

@@ -1,5 +1,6 @@
 import type { Axis, Verdict, VerdictKind } from '@blindspot/contract';
 import { Disclosure } from './Disclosure';
+import { summarizeCitedFidelity } from '../fidelity';
 
 interface VerdictCardProps {
   verdict: Verdict;
@@ -21,7 +22,6 @@ function eyebrowFor(kind: VerdictKind): {
     case 'likely_real':
       return { text: 'Likely real', tone: 'error', statement: 'full' };
     case 'reproduced_unattributed':
-      // Failure observed (error eyebrow) but no comparative claim (held hero).
       return {
         text: 'Reproduced, unattributed',
         tone: 'error',
@@ -38,6 +38,27 @@ function eyebrowFor(kind: VerdictKind): {
   }
 }
 
+function fidelityNote(
+  summaries: ReturnType<typeof summarizeCitedFidelity>,
+): string | null {
+  const withSimulated = summaries.filter((s) =>
+    s.fidelities.includes('simulated'),
+  );
+  if (withSimulated.length === 0) return null;
+
+  const parts = withSimulated.map((s) => {
+    if (s.fidelities.length > 1) {
+      return `${s.label} — native and simulated`;
+    }
+    return `${s.label} — simulated`;
+  });
+
+  return (
+    `Fidelity on cited evidence: ${parts.join('; ')}. ` +
+    'Simulated runs approximate the real condition — not a native observation.'
+  );
+}
+
 export function VerdictCard({
   verdict,
   axes,
@@ -50,14 +71,12 @@ export function VerdictCard({
 }: VerdictCardProps) {
   const eyebrow = eyebrowFor(verdict.kind);
   const nondeterministic = /nondeterministic/i.test(verdict.statement);
-  const simulatedCited = axes.filter(
-    (a) =>
-      a.fidelity === 'simulated' &&
-      (verdict.attributedAxes.includes(a.id) ||
-        verdict.evidence.some(
-          (e) => e.axisId === a.id && e.outcome === 'fail',
-        )),
+  const fidelitySummaries = summarizeCitedFidelity(
+    verdict.evidence,
+    axes,
+    verdict.attributedAxes,
   );
+  const note = fidelityNote(fidelitySummaries);
 
   const statementClass =
     eyebrow.statement === 'muted'
@@ -80,13 +99,7 @@ export function VerdictCard({
         </p>
       ) : null}
 
-      {simulatedCited.length > 0 ? (
-        <p className="verdict__simulated-note">
-          Simulated evidence:{' '}
-          {simulatedCited.map((a) => a.label).join(', ')}. Approximates the real
-          condition — not a native observation.
-        </p>
-      ) : null}
+      {note ? <p className="verdict__simulated-note">{note}</p> : null}
 
       {verdict.untestedAxes.length > 0 ? (
         <div className="verdict__blindspots">

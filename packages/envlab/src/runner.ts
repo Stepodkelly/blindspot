@@ -19,12 +19,18 @@ import { fileURLToPath } from 'node:url';
 import {
   EXIT_CANNOT_RUN,
   type Axis,
+  type Fidelity,
   type ProxySpec,
   type ReproSpec,
   type RunResult,
   type Ulimits,
   type Variant,
 } from '@blindspot/contract';
+import {
+  containerEnvFor,
+  daytonaConfigured,
+  runInDaytona,
+} from './daytona.js';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 
@@ -134,10 +140,9 @@ export function normalizeSignature(stdout: string, stderr: string, exitCode: num
   text = text.replace(/\/tmp\/blindspot-[^\s]+/g, '<PATH>');
   text = text.replace(/\/private\/var\/folders\/[^\s]+/g, '<PATH>');
 
-  // Source / lib paths: strip directory roots but keep basename and :line:col
-  // so distinct failure sites and distinct libraries do not collide.
+  // Source / lib / sandbox paths: strip directory roots but keep basename and :line:col.
   text = text.replace(
-    /(?:\/(?:Users|home|tmp|var|private|opt|usr|app|github\/workspace|workspace|builds|root|data)\/)(?:[^\s:/"']*\/)*([^\s:/"']+)(:\d+(?::\d+)?)?/g,
+    /(?:\/(?:Users|home|tmp|var|private|opt|usr|app|github\/workspace|workspace|builds|root|data|home\/daytona)\/)(?:[^\s:/"']*\/)*([^\s:/"']+)(:\d+(?::\d+)?)?/g,
     (_m, base: string, loc: string | undefined) => `<PATH>/${base}${loc ?? ''}`,
   );
   text = text.replace(/[A-Za-z]:\\(?:[^\s\\]+\\)*([^\s:]+)/g, '<PATH>/$1');
@@ -164,6 +169,7 @@ function errorResult(
   durationMs: number,
   stderr: string,
   exitCode: number | null = null,
+  fidelity: Fidelity = 'native',
 ): RunResult {
   return {
     axisId,
@@ -176,6 +182,7 @@ function errorResult(
     stderr,
     durationMs,
     startedAt,
+    fidelity,
   };
 }
 
@@ -255,6 +262,16 @@ export async function runVariant(
     return errorResult(axis.id, variant, isBaseline, startedAt, Date.now() - t0, msg);
   }
 
+  // Daytona-backed axes never silently degrade to local.
+  if (axis.backend === 'daytona') {
+    return runVariantDaytona(repro, axis, variant, isBaseline, startedAt, t0, root);
+  }
+
+  // --- local backend (locale / timezone / stack / network) ---
+  // Per-run fidelity is the axis declaration: stack is simulated (ulimit≈musl);
+  // locale/timezone/network are native host observations.
+  const runFidelity: Fidelity = axis.fidelity;
+
   // Per-run scratch so concurrent matrix workers do not share temp files.
   let scratch: string;
   try {
@@ -264,7 +281,7 @@ export async function runVariant(
       err instanceof Error
         ? `Could not create scratch directory: ${err.message}`
         : 'Could not create scratch directory';
-    return errorResult(axis.id, variant, isBaseline, startedAt, Date.now() - t0, msg);
+    return errorResult(axis.id, variant, isBaseline, startedAt, Date.now() - t0, msg, null, runFidelity);
   }
 
   const env: Record<string, string> = {
@@ -287,6 +304,8 @@ export async function runVariant(
         startedAt,
         Date.now() - t0,
         'Variant requests proxy but BRIGHTDATA_PROXY_URL is unset',
+        null,
+        runFidelity,
       );
     }
     env.HTTPS_PROXY = proxyUrl;
@@ -346,6 +365,7 @@ export async function runVariant(
             Date.now() - t0,
             `Timeout after ${repro.timeoutMs}ms`,
             null,
+            runFidelity,
           ),
         );
       }, repro.timeoutMs);
@@ -367,6 +387,8 @@ export async function runVariant(
             startedAt,
             Date.now() - t0,
             `Spawn failure: ${err.message}`,
+            null,
+            runFidelity,
           ),
         );
       });
@@ -394,6 +416,7 @@ export async function runVariant(
               stderr: failStderr,
               durationMs,
               startedAt,
+              fidelity: runFidelity,
             });
             return;
           }
@@ -407,6 +430,7 @@ export async function runVariant(
               durationMs,
               `Process terminated by signal ${signal}`,
               code,
+              runFidelity,
             ),
           );
           return;
@@ -428,6 +452,7 @@ export async function runVariant(
             stderr: stderr || `EXIT_CANNOT_RUN (${EXIT_CANNOT_RUN}): ${detail}`,
             durationMs,
             startedAt,
+            fidelity: runFidelity,
           });
           return;
         }
@@ -447,12 +472,116 @@ export async function runVariant(
           stderr,
           durationMs,
           startedAt,
+          fidelity: runFidelity,
         });
       });
     });
   } finally {
     rmScratch(scratch);
   }
+}
+
+/**
+ * Daytona path: create sandbox, upload corpus, execute, always delete.
+ * Fidelity is always native — we refuse to pretend a container run was simulated
+ * or to fall back to local ulimit.
+ */
+async function runVariantDaytona(
+  repro: ReproSpec,
+  axis: Axis,
+  variant: Variant,
+  isBaseline: boolean,
+  startedAt: string,
+  t0: number,
+  corpusRootDir: string,
+): Promise<RunResult> {
+  if (!daytonaConfigured()) {
+    return errorResult(
+      axis.id,
+      variant,
+      isBaseline,
+      startedAt,
+      Date.now() - t0,
+      'DAYTONA_API_KEY unset; daytona-backed axis cannot run (no silent local fallback)',
+      EXIT_CANNOT_RUN,
+      'native',
+    );
+  }
+  if (!variant.container) {
+    return errorResult(
+      axis.id,
+      variant,
+      isBaseline,
+      startedAt,
+      Date.now() - t0,
+      `Daytona variant "${variant.id}" on axis "${axis.id}" has no container spec`,
+      EXIT_CANNOT_RUN,
+      'native',
+    );
+  }
+
+  // Container-safe env only — never cleanBaseEnv() (host PATH/HOME).
+  const env = containerEnvFor(variant.env);
+  const provision =
+    axis.id === 'libc' ? 'libc' : axis.id === 'runtime' ? 'runtime' : 'generic';
+
+  const corpusDir = join(corpusRootDir, repro.dir);
+  const res = await runInDaytona({
+    container: variant.container,
+    env,
+    corpusDir,
+    timeoutMs: repro.timeoutMs,
+    provision,
+  });
+
+  const durationMs = Date.now() - t0;
+
+  if (res.exitCode === -1 || /Timeout after/i.test(res.stderr)) {
+    return errorResult(
+      axis.id,
+      variant,
+      isBaseline,
+      startedAt,
+      durationMs,
+      res.stderr || `Timeout after ${repro.timeoutMs}ms`,
+      null,
+      'native',
+    );
+  }
+
+  if (res.exitCode === EXIT_CANNOT_RUN || /^Daytona harness error:/.test(res.stderr)) {
+    return {
+      axisId: axis.id,
+      variantId: variant.id,
+      isBaseline,
+      outcome: 'error',
+      exitCode: res.exitCode === EXIT_CANNOT_RUN ? EXIT_CANNOT_RUN : null,
+      signature: normalizeSignature(res.stdout, res.stderr, res.exitCode),
+      stdout: res.stdout,
+      stderr: res.stderr,
+      durationMs,
+      startedAt,
+      fidelity: 'native',
+    };
+  }
+
+  const outcome = res.exitCode === 0 ? 'pass' : 'fail';
+  return {
+    axisId: axis.id,
+    variantId: variant.id,
+    isBaseline,
+    outcome,
+    exitCode: res.exitCode,
+    signature:
+      outcome === 'fail'
+        ? normalizeSignature(res.stdout, res.stderr, res.exitCode)
+        : normalizeSignature('', '', 0),
+    stdout: res.stdout,
+    stderr: res.stderr,
+    durationMs,
+    startedAt,
+    fidelity: 'native',
+  };
 }
 
 function rmScratch(dir: string): void {
@@ -529,6 +658,7 @@ const CORPUS_EXPECTED_AXIS: Record<string, string | null> = {
   'timezone-boundary': 'timezone',
   'control-passes': null,
   'geo-http': 'network',
+  'libc-stack': 'libc',
 };
 
 export function defaultReproSpec(reproId: string, timeoutMs = 30_000): ReproSpec {

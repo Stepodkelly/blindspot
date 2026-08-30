@@ -2,19 +2,21 @@
  * Axis registry for Blindspot envlab.
  *
  * INVARIANT: every Variant differs from its axis baseline along exactly one
- * dimension (env | ulimit | proxy | commandPrefix). Enforced at load.
+ * variable (env.KEY | ulimit.field | proxy | commandPrefix | container.field).
+ * Enforced at load. ContainerSpecs are compared field-by-field — never as one
+ * opaque blob — so image + cpu + memory cannot hide behind a single "container" diff.
  */
 
-import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import type {
   Axis,
+  ContainerSpec,
   MatrixSkipContext,
   ProxySpec,
   UntestedAxis,
   Ulimits,
   Variant,
 } from '@blindspot/contract';
+import { daytonaConfigured } from './daytona.js';
 
 function proxyEqual(a?: ProxySpec, b?: ProxySpec): boolean {
   if (!a && !b) return true;
@@ -51,13 +53,42 @@ function ulimitFieldDiffs(baseline?: Ulimits, variant?: Ulimits): string[] {
 }
 
 /**
- * Count every changed variable (per env key, per ulimit field, proxy,
- * commandPrefix). Exactly one may differ — category-level equality is not enough.
+ * Field-level container diffs. Absent ContainerSpec ≡ every field undefined.
+ * Presence/absence of the object itself is never a single opaque `container`
+ * token — flipping image+cpu+memory always yields three named diffs.
  */
-function differingVariables(baseline: Variant, variant: Variant): string[] {
+export function containerFieldDiffs(
+  baseline?: ContainerSpec,
+  variant?: ContainerSpec,
+): string[] {
+  const changed: string[] = [];
+  if ((baseline?.image ?? undefined) !== (variant?.image ?? undefined)) {
+    changed.push('container.image');
+  }
+  if (
+    (baseline?.resources?.cpu ?? undefined) !==
+    (variant?.resources?.cpu ?? undefined)
+  ) {
+    changed.push('container.resources.cpu');
+  }
+  if (
+    (baseline?.resources?.memory ?? undefined) !==
+    (variant?.resources?.memory ?? undefined)
+  ) {
+    changed.push('container.resources.memory');
+  }
+  return changed;
+}
+
+/**
+ * Count every changed variable (per env key, per ulimit field, per container
+ * field, proxy, commandPrefix). Exactly one may differ.
+ */
+export function differingVariables(baseline: Variant, variant: Variant): string[] {
   const diffs: string[] = [
     ...envKeyDiffs(baseline.env, variant.env),
     ...ulimitFieldDiffs(baseline.ulimit, variant.ulimit),
+    ...containerFieldDiffs(baseline.container, variant.container),
   ];
   if (!proxyEqual(baseline.proxy, variant.proxy)) diffs.push('proxy');
   if ((baseline.commandPrefix ?? '') !== (variant.commandPrefix ?? '')) {
@@ -102,7 +133,8 @@ export function validateRegistry(axes: Axis[]): void {
         throw new Error(
           `Axis "${axis.id}" variant "${variant.id}" violates single-dimension / single-variable invariant: ` +
             `differs from baseline on [${diffs.join(', ') || 'nothing'}] ` +
-            `(expected exactly one changed env key, ulimit field, proxy, or commandPrefix). ` +
+            `(expected exactly one of: env.<key>, ulimit.<field>, proxy, commandPrefix, ` +
+            `container.image, container.resources.cpu, container.resources.memory). ` +
             `Two-variable variants make attribution dishonest.`,
         );
       }
@@ -115,16 +147,19 @@ const AXIS_REASONS: Record<string, string> = {
   locale: 'Locale / collation not varied in this matrix.',
   timezone: 'Timezone / DST boundary not varied in this matrix.',
   stack: 'Thread stack size not varied in this matrix.',
-  runtime: 'No second Python minor version found on PATH; runtime axis declared but not exercised.',
+  runtime:
+    'DAYTONA_API_KEY unset; runtime axis needs container images with different Python minors.',
   network:
     'BRIGHTDATA_PROXY_URL unset; residential geo proxy axis declared but not exercised.',
-  libc: 'Host libc (glibc vs musl) cannot be swapped without a different container or image.',
+  libc: 'DAYTONA_API_KEY unset; libc axis needs Alpine (musl) vs Debian (glibc) containers.',
   arch: 'CPU architecture (x86_64 vs aarch64) requires a different machine or emulator.',
   page_size: 'OS page size is fixed for the running kernel and not controllable per process.',
   filesystem_case:
     'Case-sensitive vs case-insensitive filesystem requires a different volume or OS.',
-  memory: 'Physical RAM / cgroup memory limits are not varied in this harness.',
-  cpu_count: 'Available CPU count / affinity is not varied in this harness.',
+  memory:
+    'DAYTONA_API_KEY unset; memory axis needs Daytona sandbox resource limits.',
+  cpu_count:
+    'DAYTONA_API_KEY unset; cpu_count axis needs Daytona sandbox CPU allocation.',
 };
 
 export function reasonForAxis(axis: Axis): string {
@@ -156,104 +191,31 @@ export function blindspotsFromVaried(
     }));
 }
 
-function detectPythonMinor(bin: string): string | null {
-  try {
-    const out = execFileSync(bin, ['-c', 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")'], {
-      encoding: 'utf8',
-      timeout: 5000,
-    }).trim();
-    return /^\d+\.\d+$/.test(out) ? out : null;
-  } catch {
-    return null;
-  }
-}
-
-function findAlternatePython(baselineBin: string): { bin: string; version: string } | null {
-  const baselineVersion = detectPythonMinor(baselineBin);
-  if (!baselineVersion) return null;
-
-  const candidates = [
-    'python3.13',
-    'python3.12',
-    'python3.11',
-    'python3.10',
-    'python3.9',
-    'python3.8',
-    '/usr/local/bin/python3',
-    '/opt/homebrew/bin/python3',
-  ];
-
-  for (const cand of candidates) {
-    // Skip if it resolves to the same basename we'd already use as baseline.
-    if (cand === baselineBin) continue;
-    try {
-      // Prefer existsSync for absolute paths; for bare names rely on PATH via detect.
-      if (cand.includes('/') && !existsSync(cand)) continue;
-      const ver = detectPythonMinor(cand);
-      if (ver && ver !== baselineVersion) {
-        return { bin: cand, version: ver };
-      }
-    } catch {
-      // try next
-    }
-  }
-  return null;
-}
-
 function buildRuntimeAxis(): Axis {
-  const baselineBin = 'python3';
-  const alt = findAlternatePython(baselineBin);
-  const baselineVersion = detectPythonMinor(baselineBin) ?? 'unknown';
-
-  // commandPrefix is a shell env assignment so `run.sh` stays a shell script.
-  // Corpus scripts should honor BLINDSPOT_RUNTIME (fallback: python3).
-  const baseline: Variant = {
-    id: `python-${baselineVersion}`,
-    label: `python ${baselineVersion}`,
-    commandPrefix: `BLINDSPOT_RUNTIME=${shellQuote(baselineBin)}`,
-  };
-
-  if (!alt) {
-    return {
-      id: 'runtime',
-      label: 'Runtime',
-      description:
-        'Python minor-version differences change stdlib behavior, hash randomization defaults, and C-extension ABI. Declared but not exercised when only one interpreter is on PATH.',
-      fidelity: 'native',
-      baseline,
-      variants: [
-        // Placeholder single-dimension variant so the axis remains well-formed;
-        // exercised:false keeps it out of the matrix.
-        {
-          id: 'python-other',
-          label: 'python (other minor)',
-          commandPrefix: 'BLINDSPOT_RUNTIME=python3.12',
-        },
-      ],
-      exercised: false,
-    };
-  }
-
+  // Daytona-only: different Python images. Never fall back to a local python3
+  // swap and call it the same native observation.
+  const available = daytonaConfigured();
   return {
     id: 'runtime',
     label: 'Runtime',
     description:
-      'Python minor-version differences change stdlib behavior, hash randomization defaults, and C-extension ABI.',
+      'Python minor-version differences change stdlib behavior, hash randomization defaults, and C-extension ABI. Exercised via Daytona images (python:3.12-slim vs python:3.11-slim).',
     fidelity: 'native',
-    baseline,
+    backend: 'daytona',
+    baseline: {
+      id: 'python-3.12',
+      label: 'python 3.12',
+      container: { image: 'python:3.12-slim' },
+    },
     variants: [
       {
-        id: `python-${alt.version}`,
-        label: `python ${alt.version}`,
-        commandPrefix: `BLINDSPOT_RUNTIME=${shellQuote(alt.bin)}`,
+        id: 'python-3.11',
+        label: 'python 3.11',
+        container: { image: 'python:3.11-slim' },
       },
     ],
-    exercised: true,
+    exercised: available,
   };
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 function buildNetworkAxis(): Axis {
@@ -284,6 +246,7 @@ function buildNetworkAxis(): Axis {
     description:
       'Residential egress geo changes CDN routing, bot scoring, and geo-gated responses. Requires BRIGHTDATA_PROXY_URL.',
     fidelity: 'native',
+    backend: 'local',
     baseline,
     variants,
     exercised: Boolean(proxyUrl && proxyUrl.length > 0),
@@ -297,6 +260,7 @@ function buildRegistry(): Axis[] {
     description:
       'Locale controls collation, number/date formatting, and character classification. Sort order and regex character classes diverge under non-C locales.',
     fidelity: 'native',
+    backend: 'local',
     baseline: {
       id: 'C',
       label: 'LC_ALL=C',
@@ -318,6 +282,7 @@ function buildRegistry(): Axis[] {
     description:
       'Timezone and DST rules change local wall-clock interpretation. Pacific/Auckland is across the dateline with DST, a common source of off-by-a-day bugs.',
     fidelity: 'native',
+    backend: 'local',
     baseline: {
       id: 'UTC',
       label: 'TZ=UTC',
@@ -337,8 +302,10 @@ function buildRegistry(): Axis[] {
     id: 'stack',
     label: 'Stack',
     description:
-      'SIMULATED: ulimit -s 128 mimics musl\'s small default thread stack without being musl. Useful for catching deep recursion / large frame bugs; not a substitute for a real musl environment.',
+      'SIMULATED (local): ulimit -s 128 mimics musl\'s small default thread stack without being musl. ' +
+      'A native musl observation requires the libc axis under Daytona (Alpine vs Debian). Kept local so the demo stays immediate.',
     fidelity: 'simulated',
+    backend: 'local',
     baseline: {
       id: 'stack-8192',
       label: 'ulimit -s 8192',
@@ -354,15 +321,28 @@ function buildRegistry(): Axis[] {
     exercised: true,
   };
 
+  const daytonaOn = daytonaConfigured();
+
   const libc: Axis = {
     id: 'libc',
     label: 'libc',
     description:
-      'glibc vs musl differ in locale, DNS, threading, and symbol versioning. Many "works on my laptop" failures are libc-bound.',
+      'glibc vs musl differ in locale, DNS, threading, and symbol versioning — including default thread stack size (~8MB vs ~128KB). Native observation via Daytona: Debian vs Alpine.',
     fidelity: 'native',
-    baseline: { id: 'host-libc', label: 'host libc' },
-    variants: [{ id: 'other-libc', label: 'other libc', env: { BLINDSPOT_LIBC: 'other' } }],
-    exercised: false,
+    backend: 'daytona',
+    baseline: {
+      id: 'glibc',
+      label: 'debian (glibc)',
+      container: { image: 'debian:bookworm-slim' },
+    },
+    variants: [
+      {
+        id: 'musl',
+        label: 'alpine (musl)',
+        container: { image: 'alpine:3.20' },
+      },
+    ],
+    exercised: daytonaOn,
   };
 
   const arch: Axis = {
@@ -371,6 +351,7 @@ function buildRegistry(): Axis[] {
     description:
       'x86_64 vs aarch64 changes pointer width assumptions, atomics, and prebuilt binary availability.',
     fidelity: 'native',
+    backend: 'local',
     baseline: { id: 'host-arch', label: 'host arch' },
     variants: [{ id: 'other-arch', label: 'other arch', env: { BLINDSPOT_ARCH: 'other' } }],
     exercised: false,
@@ -382,6 +363,7 @@ function buildRegistry(): Axis[] {
     description:
       '4KiB vs 16KiB/64KiB pages affect mmap alignment, JIT assumptions, and some buffer-size heuristics.',
     fidelity: 'native',
+    backend: 'local',
     baseline: { id: 'host-page', label: 'host page size' },
     variants: [{ id: 'other-page', label: 'other page size', env: { BLINDSPOT_PAGE_SIZE: 'other' } }],
     exercised: false,
@@ -393,6 +375,7 @@ function buildRegistry(): Axis[] {
     description:
       'Case-insensitive volumes (macOS default APFS) hide collisions that fail on Linux ext4.',
     fidelity: 'native',
+    backend: 'local',
     baseline: { id: 'host-fs', label: 'host filesystem' },
     variants: [
       {
@@ -408,22 +391,44 @@ function buildRegistry(): Axis[] {
     id: 'memory',
     label: 'Memory',
     description:
-      'cgroup / ulimit memory ceilings change GC behavior, OOM kills, and whether large allocations succeed.',
+      'Sandbox memory ceilings change GC behavior, OOM kills, and whether large allocations succeed. Exercised via Daytona resources.memory (GiB).',
     fidelity: 'native',
-    baseline: { id: 'host-mem', label: 'host memory' },
-    variants: [{ id: 'low-mem', label: 'constrained memory', ulimit: { memKb: 65536 } }],
-    exercised: false,
+    backend: 'daytona',
+    baseline: {
+      id: 'mem-2g',
+      label: '2 GiB',
+      container: { image: 'debian:bookworm-slim', resources: { memory: 2 } },
+    },
+    variants: [
+      {
+        id: 'mem-1g',
+        label: '1 GiB',
+        container: { image: 'debian:bookworm-slim', resources: { memory: 1 } },
+      },
+    ],
+    exercised: daytonaOn,
   };
 
   const cpuCount: Axis = {
     id: 'cpu_count',
     label: 'CPU count',
     description:
-      'Available CPU count changes thread-pool sizing, race windows, and timing-sensitive tests.',
+      'Available CPU count changes thread-pool sizing, race windows, and timing-sensitive tests. Exercised via Daytona resources.cpu.',
     fidelity: 'native',
-    baseline: { id: 'host-cpus', label: 'host CPUs' },
-    variants: [{ id: 'single-cpu', label: 'single CPU', env: { BLINDSPOT_CPU_COUNT: '1' } }],
-    exercised: false,
+    backend: 'daytona',
+    baseline: {
+      id: 'cpu-2',
+      label: '2 vCPU',
+      container: { image: 'debian:bookworm-slim', resources: { cpu: 2 } },
+    },
+    variants: [
+      {
+        id: 'cpu-1',
+        label: '1 vCPU',
+        container: { image: 'debian:bookworm-slim', resources: { cpu: 1 } },
+      },
+    ],
+    exercised: daytonaOn,
   };
 
   const axes: Axis[] = [

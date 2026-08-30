@@ -156,19 +156,37 @@ function axisDirectionClause(axisId: string, completed: RunResult[]): string {
   return `fails under ${failPart}, passes under ${passPart}`;
 }
 
+/**
+ * Prefer per-run fidelity on evidence (authoritative under hybrid backends).
+ * Fall back to Axis.fidelity for legacy fixtures that omit RunResult.fidelity.
+ */
 function resolveFidelity(
   axisId: string,
   registry: Axis[],
+  evidence: RunResult[] = [],
 ): 'native' | 'simulated' | 'unknown' {
+  const runs = evidence.filter((r) => r.axisId === axisId && r.fidelity);
+  if (runs.length > 0) {
+    if (runs.some((r) => r.fidelity === 'simulated')) return 'simulated';
+    return 'native';
+  }
   const matches = registry.filter((a) => a.id === axisId);
   if (matches.length === 0) return 'unknown';
   if (matches.some((a) => a.fidelity === 'simulated')) return 'simulated';
   return 'native';
 }
 
-function simulatedOrUnknownNote(axisIds: string[], registry: Axis[]): string {
-  const simulated = axisIds.filter((id) => resolveFidelity(id, registry) === 'simulated');
-  const unknown = axisIds.filter((id) => resolveFidelity(id, registry) === 'unknown');
+function simulatedOrUnknownNote(
+  axisIds: string[],
+  registry: Axis[],
+  evidence: RunResult[] = [],
+): string {
+  const simulated = axisIds.filter(
+    (id) => resolveFidelity(id, registry, evidence) === 'simulated',
+  );
+  const unknown = axisIds.filter(
+    (id) => resolveFidelity(id, registry, evidence) === 'unknown',
+  );
   const parts: string[] = [];
   if (simulated.length > 0) {
     parts.push(`Simulated evidence only for: ${simulated.join(', ')}.`);
@@ -326,7 +344,7 @@ export function computeVerdict(
       assertNoSafeProse('Environment-attributed');
       statement =
         `Environment-attributed: ${clauses.join('; ')}.` +
-        simulatedOrUnknownNote(attributedAxes, registry) +
+        simulatedOrUnknownNote(attributedAxes, registry, evidence) +
         flakyDisclosure(flaky);
     } else if (flaky.length > 0) {
       // Lead with nondeterminism — that is the actionable finding.
@@ -340,6 +358,7 @@ export function computeVerdict(
         simulatedOrUnknownNote(
           [...new Set(flaky.map((f) => f.axisId))],
           registry,
+          evidence,
         );
     } else if (passes.length === 0 && canCompare) {
       // True comparative likely_real: every completed failed across ≥2 configs.
@@ -350,7 +369,7 @@ export function computeVerdict(
         `Likely real: all ${completed.length} completed runs failed ` +
         `(${errorCount} harness error${errorCount === 1 ? '' : 's'}); ` +
         `environment does not explain the failure.` +
-        simulatedOrUnknownNote(citedAxes, registry);
+        simulatedOrUnknownNote(citedAxes, registry, evidence);
     } else if (!canCompare || passes.length === 0) {
       // Too few configurations to compare.
       kind = 'reproduced_unattributed';
@@ -360,7 +379,7 @@ export function computeVerdict(
         `Reproduced, unattributed: a failure was observed but only ${completed.length} completed run(s) ` +
         `across ${distinctConfigs} configuration(s) (${errorCount} harness error${errorCount === 1 ? '' : 's'}); ` +
         `too few configurations to compare environments.` +
-        simulatedOrUnknownNote(citedAxes, registry);
+        simulatedOrUnknownNote(citedAxes, registry, evidence);
     } else {
       // Mixed outcomes, ≥2 configs, but no within-axis attribution
       // (e.g. disagreeing baselines across axes).

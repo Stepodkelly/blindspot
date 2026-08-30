@@ -14,8 +14,19 @@
  * Whether a variant reproduces the real condition or approximates it.
  * A simulated variant is still useful evidence, but the verdict must say so:
  * `ulimit -s 128` mimics musl's small default thread stack without being musl.
+ *
+ * Fidelity is authoritative on RunResult (per run). Axis.fidelity is the
+ * declared fidelity when the axis's preferred backend is used — once an axis
+ * can run locally OR in a container, only the per-run value is honest.
  */
 export type Fidelity = 'native' | 'simulated';
+
+/**
+ * Where a variant executes. Local = host process (env/ulimit/proxy).
+ * Daytona = container sandbox (image/resources). Never silently fall back
+ * from daytona to local: that would claim a native observation we did not make.
+ */
+export type ExecutionBackend = 'local' | 'daytona';
 
 export interface Ulimits {
   /** `ulimit -s`, kilobytes. */
@@ -31,6 +42,22 @@ export interface ProxySpec {
   type: 'residential' | 'mobile' | 'datacenter';
   /** ISO 3166-1 alpha-2, lowercase. */
   geo: string;
+}
+
+/**
+ * Container image / resources for a Daytona-backed variant.
+ * The sole dimension of difference for libc, memory, cpu_count, and runtime
+ * when those axes run in sandboxes.
+ */
+export interface ContainerSpec {
+  /** OCI image, e.g. alpine:3.20 or debian:bookworm-slim. */
+  image: string;
+  resources?: {
+    /** vCPU count. */
+    cpu?: number;
+    /** Memory in GiB (Daytona SDK unit). */
+    memory?: number;
+  };
 }
 
 /**
@@ -50,6 +77,8 @@ export interface Variant {
   proxy?: ProxySpec;
   /** Shell prefix applied before the repro command, e.g. an interpreter swap. */
   commandPrefix?: string;
+  /** Daytona sandbox image/resources. Mutually exclusive with local-only axes. */
+  container?: ContainerSpec;
 }
 
 export interface Axis {
@@ -59,7 +88,16 @@ export interface Axis {
   label: string;
   /** Why this axis can cause real-world divergence. Shown under disclosure. */
   description: string;
+  /**
+   * Declared fidelity when the preferred backend runs this axis.
+   * Prefer RunResult.fidelity for labelling evidence — see that field.
+   */
   fidelity: Fidelity;
+  /**
+   * Preferred execution backend. Defaults to 'local'.
+   * 'daytona' axes require DAYTONA_API_KEY and are exercised:false without it.
+   */
+  backend?: ExecutionBackend;
   baseline: Variant;
   variants: Variant[];
   /**
@@ -102,6 +140,13 @@ export interface RunResult {
   stderr: string;
   durationMs: number;
   startedAt: string;
+  /**
+   * Fidelity of THIS run. Authoritative for verdict labelling (rule 5).
+   * When omitted (legacy fixtures), computeVerdict falls back to Axis.fidelity.
+   * A hybrid runner always sets this so a simulated local ulimit and a native
+   * Alpine container are never confused.
+   */
+  fidelity?: Fidelity;
 }
 
 export interface ReproSpec {

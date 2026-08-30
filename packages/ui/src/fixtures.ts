@@ -201,6 +201,7 @@ export const fixtureLikelyReal: FixtureCase = {
   results: [
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'C',
       isBaseline: true,
       outcome: 'fail',
@@ -213,6 +214,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'en_US.UTF-8',
       isBaseline: false,
       outcome: 'fail',
@@ -225,6 +227,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'tr_TR.UTF-8',
       isBaseline: false,
       outcome: 'fail',
@@ -237,6 +240,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'node',
+      fidelity: 'native',
       variantId: 'node-20',
       isBaseline: true,
       outcome: 'fail',
@@ -249,6 +253,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'node',
+      fidelity: 'native',
       variantId: 'node-18',
       isBaseline: false,
       outcome: 'fail',
@@ -261,6 +266,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'node',
+      fidelity: 'native',
       variantId: 'node-22',
       isBaseline: false,
       outcome: 'fail',
@@ -307,6 +313,7 @@ export const fixtureEnvAttributed: FixtureCase = {
   results: [
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'C',
       isBaseline: true,
       outcome: 'pass',
@@ -319,6 +326,7 @@ export const fixtureEnvAttributed: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'en_US.UTF-8',
       isBaseline: false,
       outcome: 'pass',
@@ -331,6 +339,7 @@ export const fixtureEnvAttributed: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'tr_TR.UTF-8',
       isBaseline: false,
       outcome: 'fail',
@@ -345,6 +354,7 @@ export const fixtureEnvAttributed: FixtureCase = {
     {
       axisId: 'libc',
       variantId: 'glibc-default',
+      fidelity: 'simulated',
       isBaseline: true,
       outcome: 'pass',
       exitCode: 0,
@@ -357,6 +367,7 @@ export const fixtureEnvAttributed: FixtureCase = {
     {
       axisId: 'libc',
       variantId: 'small-stack',
+      fidelity: 'simulated',
       isBaseline: false,
       outcome: 'pass',
       exitCode: 0,
@@ -401,6 +412,7 @@ export const fixtureLocaleSort: FixtureCase = {
   results: [
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'C',
       isBaseline: true,
       outcome: 'fail',
@@ -413,6 +425,7 @@ export const fixtureLocaleSort: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'en_US.UTF-8',
       isBaseline: false,
       outcome: 'pass',
@@ -425,6 +438,7 @@ export const fixtureLocaleSort: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'tr_TR.UTF-8',
       isBaseline: false,
       outcome: 'pass',
@@ -438,6 +452,7 @@ export const fixtureLocaleSort: FixtureCase = {
     {
       axisId: 'libc',
       variantId: 'glibc-default',
+      fidelity: 'native',
       isBaseline: true,
       outcome: 'pass',
       exitCode: 0,
@@ -450,6 +465,7 @@ export const fixtureLocaleSort: FixtureCase = {
     {
       axisId: 'libc',
       variantId: 'small-stack',
+      fidelity: 'simulated',
       isBaseline: false,
       outcome: 'fail',
       exitCode: 139,
@@ -490,6 +506,7 @@ export const fixtureNotProven: FixtureCase = {
   axes: [axisNode(true), axisLocale(true), axisLibc(false)],
   results: [
     {
+      // Legacy: omit RunResult.fidelity — Matrix falls back to Axis.fidelity.
       axisId: 'node',
       variantId: 'node-20',
       isBaseline: true,
@@ -614,6 +631,7 @@ export const fixtureReproducedUnattributed: FixtureCase = {
   results: [
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'en_US.UTF-8',
       isBaseline: false,
       outcome: 'fail',
@@ -626,6 +644,7 @@ export const fixtureReproducedUnattributed: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'en_US.UTF-8',
       isBaseline: false,
       outcome: 'pass',

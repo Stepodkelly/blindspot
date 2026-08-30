@@ -4,7 +4,7 @@ description: >
   Run Blindspot differential reproduction via the blindspot-envlab MCP tools.
   Use when the user asks to reproduce a bug, run a matrix, list axes, attribute
   a failure, or post a finding. Keywords: list_axes, run_matrix, locale-sort,
-  control-passes, libc-stack, verdict, not_proven, post_finding.
+  control-passes, geo-http, libc-stack, verdict, not_proven, post_finding.
 ---
 
 # Blindspot
@@ -42,9 +42,17 @@ When the harness offers sub-agents:
   untestedAxes.
 - You synthesize. Only you may ask about `post_finding`.
 
-## Expected shapes (no credentials)
+## Expected shapes
+
+Read `list_axes` first. Do not assume yesterday's credential state.
 
 - `locale-sort` → `env_attributed` (fails `en_US.UTF-8`, passes `C`).
 - `control-passes` → `not_proven` (all exercised passed).
-- `libc-stack` / `geo-http` without keys → `not_proven`, zero runs, names the
-  missing credential. Do not invent locale rows.
+- `geo-http` with `BRIGHTDATA_PROXY_URL` → `env_attributed` (fails
+  `network=proxy-de`, passes `network=direct` and `network=proxy-us`).
+  Network is an exercised native axis. Quote the untested list; do not
+  drop it because attribution succeeded.
+- `geo-http` without that key → `not_proven`, zero runs, names
+  `BRIGHTDATA_PROXY_URL`. Do not invent locale rows.
+- `libc-stack` without `DAYTONA_API_KEY` → `not_proven`, zero runs, names
+  Daytona. Do not invent locale rows.

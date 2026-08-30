@@ -1,6 +1,6 @@
 # Auto-repaired extractor for status.hashicorp.com
 # version bumped; see repairs/ for provenance
-version: 1.0.3
+version: 1.0.4
 host: status.hashicorp.com
 sourceUrlDefault: https://status.hashicorp.com/incidents/api-latency-elevated-us-east-1
 fields:
