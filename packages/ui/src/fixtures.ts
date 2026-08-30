@@ -201,6 +201,7 @@ export const fixtureLikelyReal: FixtureCase = {
   results: [
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'C',
       isBaseline: true,
       outcome: 'fail',
@@ -213,6 +214,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'en_US.UTF-8',
       isBaseline: false,
       outcome: 'fail',
@@ -225,6 +227,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'tr_TR.UTF-8',
       isBaseline: false,
       outcome: 'fail',
@@ -237,6 +240,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'node',
+      fidelity: 'native',
       variantId: 'node-20',
       isBaseline: true,
       outcome: 'fail',
@@ -249,6 +253,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'node',
+      fidelity: 'native',
       variantId: 'node-18',
       isBaseline: false,
       outcome: 'fail',
@@ -261,6 +266,7 @@ export const fixtureLikelyReal: FixtureCase = {
     },
     {
       axisId: 'node',
+      fidelity: 'native',
       variantId: 'node-22',
       isBaseline: false,
       outcome: 'fail',
@@ -307,6 +313,7 @@ export const fixtureEnvAttributed: FixtureCase = {
   results: [
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'C',
       isBaseline: true,
       outcome: 'pass',
@@ -319,6 +326,7 @@ export const fixtureEnvAttributed: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'en_US.UTF-8',
       isBaseline: false,
       outcome: 'pass',
@@ -331,6 +339,7 @@ export const fixtureEnvAttributed: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'tr_TR.UTF-8',
       isBaseline: false,
       outcome: 'fail',
@@ -345,6 +354,7 @@ export const fixtureEnvAttributed: FixtureCase = {
     {
       axisId: 'libc',
       variantId: 'glibc-default',
+      fidelity: 'simulated',
       isBaseline: true,
       outcome: 'pass',
       exitCode: 0,
@@ -357,6 +367,7 @@ export const fixtureEnvAttributed: FixtureCase = {
     {
       axisId: 'libc',
       variantId: 'small-stack',
+      fidelity: 'simulated',
       isBaseline: false,
       outcome: 'pass',
       exitCode: 0,
@@ -401,6 +412,7 @@ export const fixtureLocaleSort: FixtureCase = {
   results: [
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'C',
       isBaseline: true,
       outcome: 'fail',
@@ -413,6 +425,7 @@ export const fixtureLocaleSort: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'en_US.UTF-8',
       isBaseline: false,
       outcome: 'pass',
@@ -425,6 +438,7 @@ export const fixtureLocaleSort: FixtureCase = {
     },
     {
       axisId: 'locale',
+      fidelity: 'native',
       variantId: 'tr_TR.UTF-8',
       isBaseline: false,
       outcome: 'pass',
@@ -438,6 +452,7 @@ export const fixtureLocaleSort: FixtureCase = {
     {
       axisId: 'libc',
       variantId: 'glibc-default',
+      fidelity: 'native',
       isBaseline: true,
       outcome: 'pass',
       exitCode: 0,
@@ -450,6 +465,7 @@ export const fixtureLocaleSort: FixtureCase = {
     {
       axisId: 'libc',
       variantId: 'small-stack',
+      fidelity: 'simulated',
       isBaseline: false,
       outcome: 'fail',
       exitCode: 139,
@@ -490,6 +506,7 @@ export const fixtureNotProven: FixtureCase = {
   axes: [axisNode(true), axisLocale(true), axisLibc(false)],
   results: [
     {
+      // Legacy: omit RunResult.fidelity — Matrix falls back to Axis.fidelity.
       axisId: 'node',
       variantId: 'node-20',
       isBaseline: true,
@@ -582,10 +599,92 @@ export const fixtureNotProven: FixtureCase = {
   postTargetRef: 'https://github.com/example/edgecache/issues/55',
 };
 
+const briefUnattributed: ReproBrief = {
+  sourceUrl: 'https://github.com/example/flaky/issues/7',
+  fetchedAt: '2026-08-29T20:01:00.000Z',
+  observed: 'Integration test fails intermittently under LANG=en_US.UTF-8; same shell, same binary.',
+  expected: 'Deterministic pass or fail for a fixed locale.',
+  steps: [
+    'Export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8',
+    'cargo test sort_stable -- --test-threads=1',
+    'Re-run without changing the environment',
+  ],
+  versionHints: ['rustc 1.79'],
+  envHints: ['LANG=en_US.UTF-8'],
+  extractorVersion: 'scrapers/github.yaml@2.1.0',
+  repaired: false,
+};
+
+/**
+ * Failure observed, but the matrix cannot attribute it: same configuration
+ * both passed and failed (nondeterministic). Stronger than not_proven,
+ * weaker than likely_real.
+ */
+export const fixtureReproducedUnattributed: FixtureCase = {
+  id: 'reproduced_unattributed',
+  sourceUrl: briefUnattributed.sourceUrl,
+  summary: 'Same locale both passed and failed; cannot attribute to environment.',
+  brief: briefUnattributed,
+  scraperYaml: yamlGithub,
+  repairHistory: [],
+  axes: [axisLocale(true), axisLibc(false), axisNode(false)],
+  results: [
+    {
+      axisId: 'locale',
+      fidelity: 'native',
+      variantId: 'en_US.UTF-8',
+      isBaseline: false,
+      outcome: 'fail',
+      exitCode: 101,
+      signature: 'assert:sort_stable:order',
+      stdout: 'test sort_stable ... FAILED\n',
+      stderr: 'assertion failed: left == right\n',
+      durationMs: 440,
+      startedAt: '2026-08-29T20:02:00.000Z',
+    },
+    {
+      axisId: 'locale',
+      fidelity: 'native',
+      variantId: 'en_US.UTF-8',
+      isBaseline: false,
+      outcome: 'pass',
+      exitCode: 0,
+      signature: '',
+      stdout: 'test sort_stable ... ok\n',
+      stderr: '',
+      durationMs: 412,
+      startedAt: '2026-08-29T20:02:01.000Z',
+    },
+  ],
+  verdict: {
+    kind: 'reproduced_unattributed',
+    attributedAxes: [],
+    statement:
+      'Reproduced, unattributed: nondeterministic outcomes for locale=en_US.UTF-8 (same configuration both passed and failed); cannot attribute to an environment (2 completed, 0 harness errors).',
+    untestedAxes: [
+      {
+        id: 'libc',
+        label: 'libc / stack',
+        reason: 'Declared in registry but not exercised for this run.',
+      },
+      {
+        id: 'node',
+        label: 'Node major',
+        reason: 'Declared in registry but not exercised for this run.',
+      },
+      untestedTimezone,
+      untestedProxy,
+    ],
+    evidence: [],
+  },
+  postTargetRef: 'https://github.com/example/flaky/issues/7',
+};
+
 export const fixtures: FixtureCase[] = [
   fixtureLocaleSort,
   fixtureLikelyReal,
   fixtureEnvAttributed,
+  fixtureReproducedUnattributed,
   fixtureNotProven,
 ];
 

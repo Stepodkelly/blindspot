@@ -3,6 +3,7 @@
  *
  *   GET  /api/health
  *   GET  /api/axes
+ *   GET  /api/repros
  *   POST /api/intake
  *   POST /api/matrix
  *   POST /api/finding
@@ -23,7 +24,7 @@ const server = createHttpServer();
 
 server.listen(port, '127.0.0.1', () => {
   console.log(`blindspot-http listening on http://127.0.0.1:${port}`);
-  console.log(`CORS origin: http://localhost:5173`);
+  console.log(`CORS origin: ${process.env.BLINDSPOT_UI_ORIGIN ?? 'http://localhost:5173-5180'}`);
 });
 
 function shutdown(signal: string): void {

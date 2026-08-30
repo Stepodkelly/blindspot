@@ -25,14 +25,10 @@ export function statusDotKind(
   return 'none';
 }
 
-export function statusLabel(
-  outcome: Outcome,
-  fidelity: Fidelity,
-): string {
+export function statusLabel(outcome: Outcome, _fidelity: Fidelity): string {
+  // Fidelity is shown as a separate subordinate label in the matrix row.
   if (outcome === 'error') return 'error';
-  if (outcome === 'fail' && fidelity === 'simulated') return 'fail · simulated';
   if (outcome === 'fail') return 'fail';
-  if (fidelity === 'simulated') return 'pass · simulated';
   return 'pass';
 }
 

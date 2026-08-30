@@ -20,6 +20,7 @@ import type {
 import {
   axesForRepro,
   blindspotsFromVaried,
+  matrixSkipContext,
   registry,
 } from './axes.js';
 import { defaultReproSpec, runMatrix } from './runner.js';
@@ -38,7 +39,12 @@ const briefSchema = z.object({
 });
 
 const verdictSchema = z.object({
-  kind: z.enum(['likely_real', 'env_attributed', 'not_proven']),
+  kind: z.enum([
+    'likely_real',
+    'reproduced_unattributed',
+    'env_attributed',
+    'not_proven',
+  ]),
   attributedAxes: z.array(z.string()),
   statement: z.string(),
   untestedAxes: z.array(
@@ -93,7 +99,11 @@ export function createServer(): McpServer {
       const repro = defaultReproSpec(reproId);
       const axes = axesForRepro(repro, axisIds);
       const results = await runMatrix(repro, axes);
-      const verdict = computeVerdict(results, registry);
+      const verdict = computeVerdict(
+        results,
+        registry,
+        matrixSkipContext(repro, axes),
+      );
       const result: RunMatrixResult = { results, verdict };
       return jsonResult(result);
     },

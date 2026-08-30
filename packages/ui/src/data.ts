@@ -57,6 +57,16 @@ export interface HealthStatus {
   posting: { allowLivePost: boolean };
 }
 
+export interface CorpusRepro {
+  id: string;
+  label: string;
+  expectedAxis: string | null;
+}
+
+export interface ListReprosResult {
+  repros: CorpusRepro[];
+}
+
 export interface ExtractedSource {
   brief: ReproBrief;
   summary: string;
@@ -116,7 +126,19 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    const errBody = body as { error?: string; detail?: string } | null;
+    const errBody = body as {
+      error?: string;
+      detail?: string;
+      knownReproIds?: string[];
+    } | null;
+    if (errBody?.error === 'unknown_repro') {
+      const known = errBody.knownReproIds?.length
+        ? ` Known: ${errBody.knownReproIds.join(', ')}.`
+        : '';
+      throw new Error(
+        `${errBody.detail ?? 'Unknown corpus repro.'}${known}`,
+      );
+    }
     throw new Error(
       errBody?.detail ||
         errBody?.error ||
@@ -217,10 +239,16 @@ async function demoPostFinding(
 // Live path — HTTP bridge; errors surface, never fall back to fixtures
 // ---------------------------------------------------------------------------
 
-async function liveExtractBrief(sourceUrl: string): Promise<ExtractedSource> {
+async function liveExtractBrief(
+  sourceUrl: string,
+  opts?: { fixture?: boolean },
+): Promise<ExtractedSource> {
   const result = await apiFetch<unknown>('/api/intake', {
     method: 'POST',
-    body: JSON.stringify({ url: sourceUrl }),
+    body: JSON.stringify({
+      url: sourceUrl,
+      ...(opts?.fixture ? { fixture: true } : {}),
+    }),
   });
 
   if (isExtractionFailure(result)) {
@@ -269,9 +297,12 @@ async function livePostFinding(
 // Public API
 // ---------------------------------------------------------------------------
 
-export async function extractBrief(sourceUrl: string): Promise<ExtractedSource> {
+export async function extractBrief(
+  sourceUrl: string,
+  opts?: { fixture?: boolean },
+): Promise<ExtractedSource> {
   if (mode === 'demo') return demoExtractBrief(sourceUrl);
-  return liveExtractBrief(sourceUrl);
+  return liveExtractBrief(sourceUrl, opts);
 }
 
 export async function listAxes(reproId?: string): Promise<ListAxesResult> {
@@ -315,6 +346,20 @@ export async function postFinding(
 
 export async function fetchHealth(): Promise<HealthStatus> {
   return apiFetch<HealthStatus>('/api/health');
+}
+
+/** Live corpus catalogue for the matrix repro picker. */
+export async function listRepros(): Promise<ListReprosResult> {
+  if (mode === 'demo') {
+    return {
+      repros: fixtures.map((f) => ({
+        id: f.id,
+        label: f.id,
+        expectedAxis: null,
+      })),
+    };
+  }
+  return apiFetch<ListReprosResult>('/api/repros');
 }
 
 /** Explicit demo catalogue — only shown when the demo-fixtures toggle is on. */

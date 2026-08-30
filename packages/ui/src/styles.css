@@ -198,6 +198,45 @@ button {
 
 .run-row {
   margin-top: calc(var(--space-5) * -1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+}
+
+.corpus-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 12rem;
+}
+
+.corpus-field__input {
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-solid);
+  padding: var(--space-2) var(--space-3);
+  min-height: var(--chip-height);
+  outline: none;
+  font: inherit;
+  color: var(--ink);
+  max-width: 16rem;
+}
+
+.corpus-field__input:focus {
+  border-color: var(--sage);
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring);
+}
+
+.corpus-field__input:disabled {
+  color: var(--muted);
+}
+
+.matrix__empty {
+  margin: 0;
+  padding-block: var(--space-3);
+  border-top: var(--border-width) solid var(--line);
 }
 
 .matrix {
@@ -257,6 +296,18 @@ button {
   color: var(--rust);
 }
 
+.matrix__fidelity {
+  font-size: var(--size-meta);
+  font-weight: var(--weight-label);
+  color: var(--muted);
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+}
+
+.matrix__fidelity--simulated {
+  color: var(--rust);
+}
+
 .matrix__fidelity-note {
   color: var(--rust);
 }
@@ -299,6 +350,20 @@ button {
 
 .verdict__statement--muted {
   color: var(--muted);
+}
+
+.verdict__statement--held {
+  /* Between likely_real (full h1) and not_proven (muted): ink, smaller display. */
+  font-size: var(--size-h2);
+  line-height: var(--lh-h2);
+  color: var(--ink);
+}
+
+.verdict__finding-note {
+  margin: calc(var(--space-5) * -1) 0 var(--space-5);
+  font-size: var(--size-label);
+  font-weight: var(--weight-label);
+  color: var(--error);
 }
 
 .verdict__simulated-note {

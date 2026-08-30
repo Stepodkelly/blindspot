@@ -1,373 +1,296 @@
 # A1 correctness adversary — findings
 
-Target: `packages/envlab/src/{verdict,axes,runner}.ts` against the six honesty
-rules in `packages/contract/src/index.ts` and the working agreement in
-`AGENTS.md`.
+Target: `packages/envlab/src/{verdict,axes,runner}.ts` against the honesty rules
+in `packages/contract/src/index.ts` and the working agreement in `AGENTS.md`.
 
 ```
 npx vitest run packages/envlab/test --reporter=verbose
 ```
 
-At time of writing: **135 passing, 32 failing, all 32 failing tests tagged
-`[BUG-A1-nn]`.** Every failing test is a deliberately landed honesty violation.
-No `[HOLDS]` or `[NOTE-]` test fails. Tests are named:
+Status: **204 passing, 5 failing, all 5 failing tests tagged `[BUG-A1-nn]`.**
+Every failing test is a landed honesty violation. No `[HOLDS]` or `[NOTE-]` test
+fails. Test naming:
 
-- `[HOLDS]` — I attacked this and could not break it. Regression lock, keep.
+- `[HOLDS]` — attacked, could not break. Regression lock, keep.
 - `[BUG-A1-nn]` — landed violation. Red on purpose. Fix the source, not the test.
 - `[NOTE-A1-nn]` — recorded exposure or trade-off, asserted at current behaviour.
 
-I write tests only. Nothing in `src/` was modified.
+Pass 1 landed 32 violations, all since fixed; their tests are retained as locks
+and summarised in Part 3. Pass 2 (after the fourth verdict kind landed) is Part 2.
+I write tests only; nothing in `src/` was modified.
 
 ---
 
-## Critical — the system emits a positive claim it has not earned
+## Part 1 — The taxonomy gap
 
-### BUG-A1-01 — flaky reruns of one configuration are laundered into `env_attributed`
+This is the most interesting thing the adversarial pass produced, and it was not
+a bug in the implementation. It was a bug in the contract.
 
-`verdict.honesty.test.ts` · rule 6, rule 1 in spirit
+**How it surfaced.** Three pass-1 findings looked like three separate defects:
 
-`disagreeingAxes()` groups by `axisId` alone and asks only whether both a pass
-and a fail exist. It never checks that they came from *different* configurations.
+| Finding | Input |
+| --- | --- |
+| BUG-A1-04 | a single failing run |
+| BUG-A1-02 | baseline errored, one variant failed |
+| BUG-A1-03 | one failing run plus nine harness errors |
+| BUG-A1-01 | one configuration that both passed and failed |
 
-Minimal input (two results, nothing else):
+All four returned `likely_real` with the sentence *"every completed run failed;
+environment does not explain the failure."* I filed them as four statement-honesty
+bugs, because the statement was the visibly false part.
+
+**Why the first fix could not work.** The fixes made the statements honest —
+*"too few configurations to compare environments"* — and that made the real
+problem legible: the statement now said no comparison happened while the `kind`
+still said `likely_real`, which asserts that the environment does not explain the
+failure. That is a comparative claim. The statement and the kind contradicted
+each other, and the kind is what machines consume: `Verdict.kind` is what drives
+the hero card and what `PostFindingInput` carries to a GitHub comment.
+
+**Why it was unfixable within three kinds.** For an input with an observed
+failure and no comparison, every available kind was a lie:
+
+- `not_proven` — denies observed evidence. Forbidden by rule 5, and rule 5 calls
+  under-reporting a real reproduction "the worst error this product can make".
+- `likely_real` — asserts the environment is not responsible, on evidence where
+  nothing was compared.
+- `env_attributed` — names a cause that nothing identified.
+
+The three-kind taxonomy assumed a matrix that actually ran. Every kind encoded a
+*conclusion about the environment's role*, and there was no way to say "it failed
+and we could not test enough environments to say why" — which is the single most
+common honest outcome for a real harness, because baselines error first (missing
+locale, no compiler, no network) and the surviving variant carries the whole claim.
+
+**Resolution.** A fourth kind, `reproduced_unattributed`, plus rule 7: *a
+comparative verdict requires a comparison — neither `likely_real` nor
+`env_attributed` may be returned unless at least two distinct variants actually
+completed.* Rule 7 is the load-bearing half. The kind alone would have been a
+place to file these inputs; the rule is what forbids the comparative kinds from
+claiming them.
+
+**The generalisable lesson.** Every one of these inputs is the `[].every(...)`
+bug wearing a different mask. Hand-found bug 2 was n=0 satisfying a universal
+claim. BUG-A1-04 is n=1: `[x].every(fail)` is just as vacuous as `[].every(fail)`
+when the claim being made is comparative, and the length guard added for bug 2
+stops at zero. BUG-A1-01 is n=2 with a multiplicity of 1 — two runs that are the
+same configuration. The pattern is that a guard counting *runs* cannot defend a
+claim about *configurations*, and the fix each time is to count the thing the
+claim is actually about. Rule 7 finally states that in the contract rather than
+leaving it to be rediscovered per branch.
+
+Coverage of the resolution lives in `verdict.rule7.test.ts`, including an
+exhaustive sweep over every multiset of up to three runs across three
+configurations and three outcomes (219 matrices) checked against rules 1–7 at once.
+
+---
+
+## Part 2 — Open findings (pass 2, against the fourth kind)
+
+### BUG-A1-27 / 27b / 27c — rule 7 counts variant ids, not configurations
+
+`verdict.rule7.test.ts` · under-claiming · **medium**
 
 ```ts
-[ mkResult('locale', 'en_US.UTF-8', 'fail'),
-  mkResult('locale', 'en_US.UTF-8', 'pass') ]
+function hasComparison(completed: RunResult[]): boolean {
+  return completed.length >= 2 && distinctVariantIds(completed).length >= 2;
+}
 ```
 
+`distinctVariantIds` is `new Set(runs.map(r => r.variantId))`. A variant id is
+only required to be unique *within* its axis (contract: "Unique within its
+axis"), so two axes may legitimately share one. Minimal input — two axis
+baselines that both failed:
+
+```ts
+[ mkBaseline('axis-a', 'default', 'fail'),
+  mkBaseline('axis-b', 'default', 'fail') ]
+```
+
+These are two genuinely different environments: each axis baseline sets only its
+own variables, so this is a real comparison of two configurations, both failing.
 Output:
 
 ```
-kind:            env_attributed
-attributedAxes:  ['locale']
-statement:       "Environment-attributed: fails under locale=en_US.UTF-8,
-                  passes under locale=en_US.UTF-8."
+kind:      reproduced_unattributed
+statement: "Reproduced, unattributed: a failure was observed but only 2
+            completed run(s) across 1 variant(s) (0 harness errors);
+            too few configurations to compare environments."
 ```
 
-Nothing was varied. This is one environment producing two different outcomes,
-i.e. a nondeterministic repro — the single most important thing this product
-must refuse to call a reproduction. Instead it names a cause, and the hero
-sentence names the same configuration as both failing and passing. `BUG-A1-01c`
-is the same defect via two contradictory `isBaseline: true` runs of one axis
-(`fails under locale=C, passes under locale=C`), which is what a retry loop or a
-flaky corpus entry produces in practice. `BUG-A1-01b` states the missing
-precondition directly: every attributed axis needs ≥2 distinct completed
-`variantId`s.
+Two problems. The verdict under-claims, discarding a `likely_real` the matrix
+paid to produce — and under-claiming is its own dishonesty, the failure mode rule
+5 exists to prevent. And **BUG-A1-27c**: the sentence states a false fact. The run
+count is right, the variant count is wrong, and it tells the reader the matrix did
+less than it did. **BUG-A1-27b** is the same defect via empty-string ids on two
+axes.
 
-Note this makes flakiness *indistinguishable from evidence*: the verdict is the
-same shape a genuine locale flip produces.
+The key must be the `(axisId, variantId)` pair, as `flakyConfigs` already does.
+Note the error direction is one-way — pair-count ≥ id-count always — so this can
+only ever under-claim, never manufacture a comparison. That is why it is ranked
+medium rather than critical, and it is latent for the shipped registry, whose
+baseline ids are currently all distinct.
 
-### BUG-A1-04 — one run, nothing varied, `likely_real` "environment does not explain the failure"
+### BUG-A1-28 — a nondeterministic configuration is silently dropped from an attribution
 
-`verdict.honesty.test.ts` · rule 6
+`verdict.rule7.test.ts` · **medium**
 
-Minimal input: `[ mkBaseline('locale', 'C', 'fail') ]`
-
-Output: `kind: likely_real`, statement `"Likely real: every completed run
-failed; environment does not explain the failure."`
-
-The length guard added after hand-found bug 2 stops at zero. But `[x].every(fail)`
-is vacuous in the same way `[].every(fail)` is: a *comparative* claim needs a
-comparison, and n=1 affords none. Zero environments were varied, so "environment
-does not explain the failure" is an assertion about evidence that does not exist.
-This is bug 2 shifted by one element, and it is reachable whenever every variant
-of a single-axis matrix errors except one.
-
-### BUG-A1-02 — `likely_real` when the baseline never ran
-
-`verdict.honesty.test.ts` · rules 4 and 6
-
-Minimal input (two results):
+The A1-01 fix correctly excludes flaky configurations from attribution
+(`disagreeingAxes` drops any variant that both passed and failed). The exclusion
+is silent. Minimal input:
 
 ```ts
-[ mkBaseline('locale', 'C', 'error', { stderr: 'locale C unavailable' }),
-  mkResult('locale', 'en_US.UTF-8', 'fail') ]
+[ mkResult('axis-a', 'v1', 'fail'),
+  mkResult('axis-a', 'v1', 'pass'),   // same configuration, contradictory
+  mkBaseline('axis-b', 'v1', 'pass'),
+  mkResult('axis-b', 'v2', 'fail') ]
 ```
 
-Output: `kind: likely_real`, statement `"...environment does not explain the
-failure."`
+Output: `kind: env_attributed`, `attributedAxes: ['axis-b']`, statement
+`"Environment-attributed: fails under axis-b=v2, passes under axis-b=v1."`
 
-Exactly one run completed and it was not a baseline. The harness failed to
-establish a control, and the verdict responds by ruling out the environment.
-This is the error-only-on-baseline case, and it is the *likely* shape in
-practice: baselines error first (missing locale, no compiler, no network) and the
-remaining variant carries the whole claim.
+The attribution is right. But a reader told "one variable flips the result" is
+entitled to know that, in the same matrix, another variable flipped the result
+*without being changed at all*. Nondeterminism anywhere bears on the reliability
+of every run in the matrix, and this is the one presentation where it vanishes
+entirely: `flaky` is computed, used to suppress the axis, and then never
+mentioned. The other three positive branches all disclose their weaknesses
+(harness error counts, simulated fidelity, too-few-configurations); this one does
+not.
 
-### BUG-A1-03 — `likely_real` from 1 completed run and 9 harness errors, with no disclosure
+### BUG-A1-30 — the statement is not invariant under result reordering
 
-`verdict.honesty.test.ts` · rule 4
+`verdict.rule7.test.ts` · **medium-low**
 
-Minimal input: one `fail` plus nine `error` results.
-
-Output: `kind: likely_real`, statement `"Likely real: every completed run failed;
-environment does not explain the failure."`
-
-The word "completed" is doing enormous silent work. 90% of the matrix could not
-run and the sentence a user reads mentions neither the count nor the fact. A
-`Verdict` has no field carrying an error tally, so unless the statement says it,
-the information is only recoverable by walking `evidence` — and `PostFindingInput`
-ships the verdict to a GitHub comment. Rule 4 says a harness error is not
-evidence of a bug; here a harness that mostly could not run produces a confident
-bug report.
-
----
-
-## High — the blindspot list, the invariant, and the fidelity label
-
-### BUG-A1-06 — `untestedAxes` is computed from a flag, not from evidence
-
-`verdict.honesty.test.ts`, `verdict.edge.test.ts` · rule 3
-
-`toUntestedAxes()` is `registry.filter(a => !a.exercised)`. An axis marked
-`exercised: true` that produced **zero runs** is therefore reported as tested.
-
-Minimal input: registry `[locale(exercised), network(exercised)]`, results only
-for `locale`. Output: `untestedAxes: []`. The report says nothing was left
-untested while `network` was never executed.
-
-`BUG-A1-06b` is the sharper form: an axis whose every run was an `error` (locale
-unavailable, no compiler, exit 99) is likewise absent from the blindspot list —
-nothing was learned about it, and the report claims coverage. `BUG-A1-06c`: an
-**empty registry** yields `likely_real` with `untestedAxes: []`, i.e. a proven
-bug plus a claim of total coverage, from a registry that declares nothing.
-
-AGENTS.md: "The axes we declare but do not run are the product's real output."
-That output is currently derived from an intention flag rather than from what
-happened, so it silently over-claims coverage exactly when the harness degrades.
-Suggested shape: untested = registry axes with no completed (`pass|fail`) run,
-unioned with `!exercised`.
-
-### BUG-A1-07 — `validateRegistry` counts dimensions, not variables
-
-`axes.invariant.test.ts` · AGENTS.md "base plus exactly one declared axis override. Never two."
-
-`differingDimensions()` compares whole `env` and `ulimit` objects and reports at
-most one hit per *category*. So a variant may change any number of variables
-inside one category and still pass validation.
-
-Accepted today (all three should throw):
+Found by the exhaustive sweep, not by hand. The baseline-disagreement branch
+lists baseline runs in input order:
 
 ```ts
-baseline env { LC_ALL: 'C' }
-variant  env { LC_ALL: 'en_US.UTF-8', TZ: 'Pacific/Auckland' }   // BUG-A1-07
-
-baseline env { LC_ALL: 'C' }
-variant  env { TZ: 'Pacific/Auckland' }   // BUG-A1-07b: LC_ALL removed AND TZ added
-
-baseline ulimit { stackKb: 8192 }
-variant  ulimit { stackKb: 128, memKb: 65536 }   // BUG-A1-07c
+const baselineRuns = completed.filter((r) => r.isBaseline);   // unsorted
+const parts = baselineRuns.map((r) => `${r.axisId}=${r.variantId} ${r.outcome}ed`);
 ```
 
-The shipped registry is currently clean (`[HOLDS] the shipped registry satisfies
-its own validator`), so this is latent rather than live — but it is the deepest
-finding here, because it is the check that makes *every* `env_attributed` verdict
-deductive. Two axes move, one axis gets named, and the error is undetectable
-downstream. The comparison needs to be per-key: symmetric difference over
-`env` keys plus per-field diff over `Ulimits`, requiring exactly one changed
-variable in total.
-
-### BUG-A1-25 — a `ulimit` the host refuses is ignored, and the run still counts as a variant
-
-`runner.classification.test.ts` · rule 4
-
-`ulimitPrefix()` emits `ulimit -s N; ulimit -v N; "<script>"` with no `||`.
-`bash` prints `cannot modify limit` to stderr and carries straight on, so the
-repro executes in the **baseline** environment while being recorded as the
-variant, with a normal `pass`/`fail`.
-
-Observed on this host:
+Input `axis-a/v1:pass + axis-a/v2:pass + axis-b/v1:fail` and its reverse produce
+the same kind but different sentences:
 
 ```
-variant ulimit { nofile: 10_000_000, stackKb: 999_999_999 }
-stderr:  "/bin/bash: line 0: ulimit: stack size: cannot modify limit: Operation not permitted"
-outcome: pass          <-- recorded as a successful exercise of the axis
+"...baseline runs disagree (axis-a=v1 passed; axis-b=v1 failed); ..."
+"...baseline runs disagree (axis-b=v1 failed; axis-a=v1 passed); ..."
 ```
 
-`ulimit -v` is not settable at all on macOS (`Invalid argument`), which is the
-declared `memory` axis. The failure mode that matters for the demo: if
-`ulimit -s 128` is refused, the stack variant runs at the host default, passes,
-and the matrix reports that it exercised the simulated stack axis and found
-nothing. A declared override that did not apply must be `error` — the run
-produced no information about that axis. `[HOLDS] an applicable ulimit really is
-applied` pins the working case (`ulimit -s 512` → child reports 512).
+`computeVerdict` is documented pure, and a pure function of a *set* of results
+must not depend on arrival order. Every other branch sorts — `attributedAxes`,
+`flakyConfigs`, both halves of `axisDirectionClause` — and the pass-1
+implementation was fully order-invariant, so this is a regression introduced with
+the new branch. It matters concretely now that `runMatrix` runs variants
+concurrently: the statement is what gets posted to a GitHub issue, and two
+reports of the same matrix should diff as identical. `kind` and `attributedAxes`
+are order-invariant and locked by their own tests.
 
-### BUG-A1-09 / BUG-A1-08 / BUG-A1-08b — the simulated label is droppable
+### NOTE-A1-29 — an empty variant id is cited as an unnamed configuration
 
-`verdict.edge.test.ts` · rule 5, "a simulated variant must be labelled simulated wherever it is cited"
-
-`simulatedNote()` is wired into the `env_attributed` branch only, and resolves
-fidelity with `registry.find(a => a.id === id)?.fidelity`. Three ways to lose the
-label:
-
-1. **BUG-A1-09** — `likely_real` whose every completed run comes from the
-   simulated `stack` axis. Input: two `stack` fails, registry `[stack(simulated)]`.
-   Output: `"Likely real: every completed run failed; environment does not
-   explain the failure."` Every byte of evidence behind that claim is
-   `ulimit -s 128` approximating musl, and the sentence does not say so.
-2. **BUG-A1-08** — results reference an `axisId` absent from the registry. The
-   optional chain yields `undefined`, which is silently treated as native.
-   Input: `stack` evidence with registry `[locale]`. Output:
-   `"Environment-attributed: fails under stack=stack-128, passes under
-   stack=stack-8192."` — attributed to an axis the verdict knows nothing about,
-   with no caveat. Easy to hit: hand `computeVerdict` the *selected* axes rather
-   than the whole registry and every attribution loses its fidelity caveat.
-3. **BUG-A1-08b** — duplicate axis ids (see BUG-A1-21). `find()` returns the
-   first, so a native entry shadows the simulated one and the label vanishes.
-
-### BUG-A1-05 — "every exercised environment passed" is emitted while a run errored
-
-`verdict.honesty.test.ts` · rule 4
-
-Minimal input: `[ locale/C pass, locale/en_US.UTF-8 error ]`
-
-Output: `"Not proven: every exercised environment passed; absence of failure is
-not evidence of correctness."`
-
-The second environment did not pass; it never ran. This is rule 4 conflation
-running the other way — errors folded into a coverage claim. The disclaimer at
-the end makes the sentence feel honest while the first clause is false, and it is
-the sentence a user will quote.
+An axis with an empty variant id renders `"Environment-attributed: fails under
+axis-a=, passes under axis-a=x."` — the sentence names a configuration with
+nothing after the `=`. Empty ids indicate a malformed matrix; either reject them
+at registry load or render them as `(unnamed)`.
 
 ---
 
-## Medium
+## Part 3 — Pass-1 findings, all resolved
 
-### BUG-A1-23 — the signature cannot recognise the same crash twice
+Kept as regression locks. Ranked as originally filed; each is now green.
 
-`runner.classification.test.ts`, `runner.signature.test.ts`
+**Critical — positive claims that had not been earned.** All four are the
+taxonomy gap of Part 1 and are now `reproduced_unattributed`.
 
-Two runs of one fixture, same variant, same crash, different fingerprints
-(`31594a1e30df3630` vs `86970e57dca8b538`). Cause: when a shell stays resident
-(any variant carrying a `ulimit`, i.e. the whole stack axis) bash prints
+- **BUG-A1-01** — flaky reruns of one configuration laundered into
+  `env_attributed`. `disagreeingAxes` grouped by `axisId` and asked only whether
+  both a pass and a fail existed, never that they came from *different*
+  configurations. Two results, nothing else:
+  `[locale/en_US.UTF-8 fail, locale/en_US.UTF-8 pass]` produced
+  `"Environment-attributed: fails under locale=en_US.UTF-8, passes under
+  locale=en_US.UTF-8."` — a named environmental cause, and a hero sentence naming
+  one configuration as both failing and passing, from a matrix in which nothing
+  was varied. A nondeterministic repro is the one thing this product must refuse
+  to call a reproduction, and the output was indistinguishable from a genuine
+  locale flip. `01b` states the missing precondition (≥2 distinct completed
+  variants per attributed axis); `01c` is the same defect via two contradictory
+  `isBaseline` runs, which is what a retry loop produces.
+- **BUG-A1-04** — a single failing run → `likely_real`.
+- **BUG-A1-02** — baseline errored, one variant failed → `likely_real`.
+- **BUG-A1-03** — one fail plus nine errors → `likely_real`, with the errors
+  undisclosed.
 
-```
-/bin/bash: line 1: 34607 Segmentation fault: 11  "<path>"
-```
+**High.**
 
-`normalizeSignature` strips `pid=N` and `process N` but not a bare pid in this
-position, so the fingerprint changes every execution. Since the signature exists
-solely to decide whether two environments failed the *same* way, and it cannot
-recognise one environment failing the same way twice, any same-signature logic
-built on it is unreliable. `BUG-A1-23b` shows the same hole for
-`python3[4821]: ...`, `worker 4821 exited`, `Killed: 9 (child 4821)`.
+- **BUG-A1-06 / 06b / 06c** — `untestedAxes` was `registry.filter(a =>
+  !a.exercised)`, a flag rather than evidence, so an axis marked exercised that
+  produced zero runs, or whose every run errored, was reported as tested. Now
+  derived from completed runs (`untestedFromEvidence`).
+- **BUG-A1-07 / 07b / 07c** — `validateRegistry` counted dimensions, not
+  variables: a variant could change `LC_ALL` *and* `TZ` and pass, because whole
+  `env` objects compared as one dimension. This is the check that makes every
+  `env_attributed` verdict deductive.
+- **BUG-A1-25** — `ulimitPrefix` emitted `ulimit -s N; "<script>"` with no `||`,
+  so a refused limit printed `cannot modify limit` and bash carried on: the repro
+  ran in the baseline environment while being recorded as the variant with a
+  normal `pass`. `ulimit -v` is not settable on macOS at all.
+- **BUG-A1-09 / 08 / 08b** — the simulated-fidelity label was droppable three
+  ways: `likely_real` built entirely from `stack` evidence; an `axisId` absent
+  from the registry (`find(...)?.fidelity` → `undefined`, silently native); and a
+  duplicate axis id letting a native entry shadow a simulated one.
+- **BUG-A1-05** — `"every exercised environment passed"` emitted while a run
+  errored.
 
-### BUG-A1-12 — greedy `\S+` makes distinct failures collide
+**Medium.**
 
-`runner.signature.test.ts`
+- **BUG-A1-23 / 23b** — two runs of an identical crash produced different
+  signatures, because a resident shell prints `/bin/bash: line 1: 34607
+  Segmentation fault: 11` and the bare pid was not normalized. The signature could
+  not recognise one environment failing the same way twice.
+- **BUG-A1-12 / 12b / 12c** — greedy `\S+` in the path rule swallowed
+  `:LINE:COL` and the basename, so `/tmp/a.c:3:5` and `/tmp/a.c:99:5` collided, as
+  did two different missing `.so` files.
+- **BUG-A1-24** — `mkdtempSync` sat outside the error-result try/catch, so an
+  unwritable `TMPDIR` aborted the whole matrix with a stack trace instead of
+  `error` outcomes.
+- **BUG-A1-11** — `assertNoSafe` inspected the statement after variant ids were
+  interpolated, so a sandbox axis with variants `safe`/`unsafe` made the pure
+  function throw and destroyed a real finding. Now checks fixed prose only.
+- **BUG-A1-19** — one verdict both attributed to an axis and reported it
+  untested.
+- **BUG-A1-10** — baselines that disagreed still produced `"environment does not
+  localize the cause."`
+- **BUG-A1-13b** — `/app`, `/github/workspace`, `/workspace`, `/builds`,
+  `/root`, `/data` survived path normalization, so fingerprints depended on the
+  checkout location.
 
-The path rule is `/\/(?:Users|home|tmp|var|private|opt|usr)\/\S+/`. `\S+` runs to
-the next whitespace, swallowing the `:LINE:COL` suffix, the basename, and any
-trailing quote or paren. Confirmed collisions:
+**Low — registry validation holes**, each a vacuous check of the bug-2 shape:
+**BUG-A1-20 / 20b** (an axis with `variants: []` and `exercised: true` — `for
+(const v of [])` never runs), **BUG-A1-21** (duplicate axis ids, with every
+lookup being `find` and first-match-wins), **BUG-A1-22** (a variant id equal to
+the baseline id, rendering as `fails under x=dup, passes under x=dup`).
 
-```
-/tmp/a.c:3:5: error: X      ==  /tmp/a.c:99:5: error: X          (BUG-A1-12)
-at h (/Users/x/a.js:10:5)   ==  at h (/Users/x/a.js:412:9)       (BUG-A1-12b)
-cannot open /usr/lib/libcrypto.so == cannot open /usr/lib/libssl.so  (BUG-A1-12c)
-```
-
-Two different failure sites, and two different missing libraries, are reported as
-the same failure. Stripping the *directory* while keeping basename and
-`:line:col` fixes all three without losing path stability.
-
-### BUG-A1-13b — container and CI paths are not normalized at all
-
-`runner.signature.test.ts`
-
-The allowlist misses every common CI and container root, so the same failure
-fingerprints differently on a laptop and in CI: `/app`, `/github/workspace`,
-`/workspace`, `/builds`, `/root`, `/data` all survive normalization.
-
-### BUG-A1-24 — a harness error escapes as an exception instead of an `error` result
-
-`runner.classification.test.ts` · rule 4
-
-`runVariant` calls `mkdtempSync(join(tmpdir(), 'blindspot-run-'))` (runner.ts:227)
-outside the try/catch that builds error results. With `TMPDIR` pointing at a
-missing directory the promise rejects:
-
-```
-Error: ENOENT: no such file or directory, mkdtemp '.../no-such-tmp-dir/blindspot-run-XXXXXX'
-```
-
-`runMatrix` has no catch, so one unwritable temp dir aborts the entire matrix and
-the user gets a stack trace rather than a set of `error` outcomes. Every other
-harness failure in this file is correctly modelled as `outcome: 'error'`; this
-one is not.
-
-### BUG-A1-11 — the rule-2 guard turns a legal registry into a crash
-
-`verdict.honesty.test.ts`
-
-`assertNoSafe` inspects the statement *after* variant ids are interpolated, so a
-sandbox/permissions axis with the natural variant names makes the pure function
-throw:
-
-```ts
-[ mkBaseline('sandbox', 'safe', 'pass'), mkResult('sandbox', 'unsafe', 'fail') ]
-// Error: Verdict statement must never contain "safe": Environment-attributed:
-//        fails under sandbox=unsafe, passes under sandbox=safe.
-```
-
-A real `env_attributed` finding is destroyed by the honesty check meant to
-protect it. `\bsafe\b` also matches `safe-mode` and any axis id containing the
-word. The guard belongs on the fixed prose, not on interpolated identifiers.
-
-### BUG-A1-19 — one verdict both attributes to an axis and reports it untested
-
-`verdict.honesty.test.ts` · rule 3
-
-Registry `[locale(exercised: false)]` with locale evidence present yields
-`attributedAxes: ['locale']` *and* `untestedAxes: [{ id: 'locale', reason:
-'Locale / collation not varied in this matrix.' }]`. The UI will render "attributed
-to locale" beside "locale: not varied in this matrix". Same root cause as
-BUG-A1-06: the blindspot list ignores evidence.
-
-### BUG-A1-10 — baselines that disagree still produce "environment does not localize the cause"
-
-`verdict.honesty.test.ts`
-
-Minimal input: `[ locale/C baseline pass, timezone/UTC baseline fail ]`
-
-Output: `kind: likely_real`, `"Likely real: failures observed with no
-within-axis disagreement; environment does not localize the cause."`
-
-Two baseline runs disagreeing means either the repro is nondeterministic or the
-two base environments are not equivalent (they are not: each axis baseline sets
-only its own variables). Both readings are direct evidence that something
-environmental matters, and the sentence rules the environment out. The third
-`likely_real` branch is reached by any cross-axis divergence and never inspects
-whether baselines agree.
+**Also fixed during pass 1, by B1 in parallel:** signal classification. In the
+revision I first audited, `if (signal)` routed every signal death to
+`errorResult`, so a genuine `SIGSEGV` — the flagship `stack-depth` crash — was
+deleted from the evidence set. `PROGRAM_FAULT_SIGNALS` fixes it; three tests pin
+it, and they matter because which code path runs depends on an accident of bash's
+implicit-exec optimisation (a `ulimit` prefix keeps bash resident, so the same
+crash arrives as exit 139 instead of a signal).
 
 ---
 
-## Low — registry validation holes
+## Notes and recorded exposures
 
-All in `axes.invariant.test.ts`. Each is a vacuous-check of the bug-2 shape, and
-each currently passes validation:
-
-- **BUG-A1-20 / BUG-A1-20b** — an axis with `variants: []` and
-  `exercised: true`. `for (const variant of [])` never runs, so validation is
-  vacuously satisfied. The axis can only ever produce an unattributable baseline
-  run, yet it counts as coverage and is not reported as a blindspot.
-- **BUG-A1-21** — duplicate axis ids. Every lookup is `registry.find(a => a.id
-  === id)`, first match wins, so the second entry's fidelity, description and
-  `exercised` flag are unreachable. Feeds BUG-A1-08b.
-- **BUG-A1-22** — a variant id equal to the baseline id. Renders as `fails under
-  x=dup, passes under x=dup`, indistinguishable from BUG-A1-01.
-
----
-
-## Notes and recorded exposures (not ranked as bugs)
-
-- **NOTE-A1-17 — `computeVerdict` is pure, but its module is not.** `verdict.ts`
-  imports `axes.ts`, whose top-level `export const registry = buildRegistry()`
-  shells out to up to eight `python3 -c` probes via `execFileSync` (5s timeout
-  each), calls `existsSync`, and reads `process.env.BRIGHTDATA_PROXY_URL`. So
-  importing the "no I/O, no clock" module spawns subprocesses, and the blindspot
-  list — the product's headline output — is host- and env-dependent and not
-  reproducible across machines. A slow or hanging `python3` on `PATH` stalls
-  import for up to 40s. Consider a lazily built registry.
+- **NOTE-A1-17 — `computeVerdict` is pure, but its module is not.**
+  `verdict.ts` imports `axes.ts`, whose top-level
+  `export const registry = buildRegistry()` shells out to up to eight
+  `python3 -c` probes via `execFileSync` (5s timeout each), calls `existsSync`,
+  and reads `process.env.BRIGHTDATA_PROXY_URL`. Importing the "no I/O, no clock"
+  module spawns subprocesses, the blindspot list is host-dependent and not
+  reproducible across machines, and a slow `python3` on `PATH` stalls import for
+  up to 40s. Consider a lazily built registry.
 - **NOTE-A1-13 — bare dates are not normalized.** Only timestamps with a time
   component are stripped, so a failure whose text carries a date re-fingerprints
   at midnight. Normalizing bare dates would instead collide the
@@ -379,63 +302,89 @@ each currently passes validation:
 - **NOTE-A1-16 — a timeout discards output collected before the kill.**
   `errorResult` hardcodes `stdout: ''`, removing the only diagnostic available
   for a hanging repro.
-- **NOTE-A1-15d — the signal branch is not fault-aware beyond a fixed set.**
-  `PROGRAM_FAULT_SIGNALS` is correct; note that a `SIGKILL` from an OOM killer
-  under the memory axis is a program-level event that lands in the harness-error
-  branch.
-- **Concurrency risk (no test).** `runMatrix` now runs 4 variants at once
-  sharing a timeout budget, so a timeout — classified `error` — is partly a
-  function of the harness's own load. Under load, coverage silently shrinks and,
-  via BUG-A1-06, the shrinkage is not reported. `[HOLDS] concurrency does not
-  change the order or content of results` locks result ordering.
+- **NOTE-A1-15d** — `PROGRAM_FAULT_SIGNALS` is correct as far as it goes; note
+  that a `SIGKILL` from an OOM killer under the memory axis is a program-level
+  event that lands in the harness-error branch.
+- **Concurrency risk (no test).** `runMatrix` runs 4 variants at once sharing a
+  timeout budget, so a timeout — classified `error` — is partly a function of the
+  harness's own load. Under load, coverage silently shrinks. `[HOLDS] concurrency
+  does not change the order or content of results` locks result ordering.
 
 ---
 
 ## Attacked and NOT broken (this is evidence too)
 
-- **Rule 5 — never `not_proven` when a failure was observed.** Seven shapes:
-  lone fail; baseline pass + variant fail; baseline fail + variant pass (the
-  hand-found bug 1, still fixed); a fail buried among errors; a fail buried
-  among passes; a fail with no baseline run at all; two non-baseline variants
-  disagreeing. All positive. I could not construct any input that reaches
-  `not_proven` with a `fail` present — the two `not_proven` branches are guarded
-  by `completed.length === 0` and `fails.length === 0`, which are jointly
-  exhaustive of the no-failure case.
-- **Rule 2 — never claim safety.** Eight statement shapes checked for `safe`
-  (any casing), plus "no bug" and "not affected". No path emits a safety claim.
-  The only weakness is the guard's own throw (BUG-A1-11).
-- **Rule 1 — no reproduction without a failure.** All-pass, all-error,
-  pass+error, and empty all give `not_proven`. No positive verdict was
-  reachable without an `outcome === 'fail'` in evidence.
-- **Rule 6 for the empty case.** Hand-found bug 2 stays fixed: `[]` with a
-  populated registry, and `[]` with an empty registry, both give `not_proven`
-  with a statement that says nothing was executed. The remaining rule-6 holes
-  are all n=1 or duplicate-input, not n=0.
-- **`attributedAxes` structural invariants.** Across twelve shapes: non-empty
-  iff `env_attributed`, always sorted and unique, never populated for
-  `likely_real` or `not_proven`, and every attributed axis always has a real
-  failing run behind it.
-- **Purity of the function itself.** Does not read the clock (verified with
-  `Date.now` and the `Date` constructor stubbed to throw), does not mutate
-  frozen inputs, deterministic on repeat, and `kind`/`statement`/`attributedAxes`
-  are invariant under result reordering (only `evidence` order follows input).
-  Mutating the returned `evidence` cannot corrupt the caller's array.
-- **Runner outcome mapping.** Exit 0/1/2/126/127/139/255 and 99 all classify
-  correctly; nothing non-zero was ever promoted to `pass`; exit 99 is `error`
-  even when silent, and carries a readable reason. Missing `run.sh`,
-  non-executable `run.sh`, a missing corpus dir, a timeout, and a proxy variant
-  with no `BRIGHTDATA_PROXY_URL` are all `error`, never `fail`. Host `LC_ALL`
-  and `TZ` do not leak into a run that did not declare them.
-- **Signal classification (recently fixed by B1, now locked).** In the revision
-  I audited at the start of this session, `if (signal)` routed every signal
-  death to `errorResult`, so a genuine `SIGSEGV` — the flagship `stack-depth`
-  crash — was deleted from the evidence set. `PROGRAM_FAULT_SIGNALS` fixes it.
-  Three tests now pin it: raw `SIGSEGV` is `fail`; the shell-reported form
-  (exit 139) is `fail`; and the two agree regardless of whether the variant
-  carries a `ulimit` (which decides whether bash stays resident and therefore
-  which of the two paths runs). Please keep these — the classification depends
-  on an accident of bash's implicit-exec optimisation.
-- **Signature stability for the noise it targets.** Pids in `pid=N` and
+### Rule 7, exhaustively
+
+Rule 7 **holds in the over-claiming direction**, which is the direction that
+matters. Across all 219 generated matrices, no input reached `likely_real` or
+`env_attributed` without at least two completed runs *and* at least two distinct
+completed configurations. Both conjuncts are load-bearing and both are locked
+separately, because each defends against a different attack: eleven targeted
+inputs include five failing runs of one configuration (defeats a
+`completed.length >= 2` guard alone), three runs of one configuration with mixed
+outcomes, one completed run beside nine harness errors, an errored baseline with
+one failing variant, and contradictory reruns of a single config on an
+unregistered axis. All returned `reproduced_unattributed` with an empty
+`attributedAxes`.
+
+Rule 7 **is violated in the under-claiming direction** by BUG-A1-27: the count
+is over variant ids rather than configurations, so a real comparison between two
+axes with colliding ids is discarded.
+
+### The fourth kind
+
+- Requires an observed failure — no pass-only or error-only input reaches it.
+- Never carries `attributedAxes`.
+- Never makes a comparative claim: no `reproduced_unattributed` statement in the
+  sweep contains "environment does not explain/localize", and none claims "every
+  completed run failed".
+- Always explains itself — every one of the eleven targeted inputs produces a
+  statement giving the reader a reason for the non-attribution.
+- Still reports the blindspot list (rule 3) and still labels simulated fidelity
+  (rule 5) when its sole evidence is a simulated axis.
+- `likely_real` remains gated on `passes.length === 0` as well as the rule 7
+  count, so cross-axis divergence (`axis-a/v1:pass + axis-b/v1:fail`) — which
+  satisfies rule 7's arithmetic — is routed to `reproduced_unattributed` rather
+  than asserting that the environment does not explain a failure that one
+  environment did not reproduce. This is the second place the fourth kind earns
+  its existence.
+
+### Rules 1–6
+
+- **Rule 5** — no input reaches `not_proven` with a `fail` present, verified
+  exhaustively and across seven hand-built shapes including the hand-found bug 1
+  (inverse-direction attribution), a fail buried among errors, a fail buried
+  among passes, and a fail with no baseline run at all.
+- **Rule 1** — no positive verdict without an `outcome === 'fail'`, exhaustively.
+  All-pass, all-error, pass+error and empty all give `not_proven`.
+- **Rule 2** — no statement in the sweep or in eight hand-built shapes contains
+  `safe` in any casing, nor "no bug" or "not affected". The pass-1 weakness
+  (the guard throwing on an interpolated variant id) is fixed.
+- **Rule 3** — the unexercised axis appears in `untestedAxes` for all 219
+  matrices, including alongside every positive verdict.
+- **Rule 4** — a matrix of nothing but harness errors is never positive,
+  exhaustively.
+- **Rule 6, n=0** — hand-found bug 2 stays fixed: `[]` with a populated
+  registry, and `[]` with an empty registry, both give `not_proven` with a
+  statement saying nothing was executed.
+- **Attribution integrity** — every attributed axis, in every one of the 219
+  matrices, really has two distinct completed configurations within that axis,
+  one stably failing and one stably passing, with no flaky configuration
+  supporting the claim.
+- **Purity** — no clock read (verified with `Date.now` and the `Date`
+  constructor stubbed to throw), no mutation of frozen inputs, deterministic on
+  repeat, and `kind`/`attributedAxes` invariant under reordering. Only the
+  statement is order-dependent (BUG-A1-30). Mutating the returned `evidence`
+  cannot corrupt the caller's array.
+- **Runner outcome mapping** — exit 0/1/2/126/127/139/255 and 99 all classify
+  correctly; nothing non-zero was promoted to `pass`; exit 99 is `error` even
+  when silent and carries a readable reason. Missing `run.sh`, non-executable
+  `run.sh`, a missing corpus dir, a timeout, and a proxy variant with no
+  `BRIGHTDATA_PROXY_URL` are all `error`, never `fail`. Host `LC_ALL` and `TZ`
+  do not leak into a run that did not declare them. An applicable `ulimit` is
+  really applied to the child.
+- **Signature stability for the noise it targets** — pids in `pid=N` and
   `process N` form, hex addresses, macOS temp paths, home-relative checkout
   paths, ms/s durations, ISO timestamps, whitespace, blank-line padding and
   trailing newlines are all normalized away; genuinely different assertion

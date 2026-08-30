@@ -21,7 +21,11 @@ import urllib.error
 import urllib.request
 
 expected = sys.argv[1].strip().upper()
-ctx = ssl.create_default_context()
+# Bright Data Unlocker/superproxy MITMs TLS. When a proxy is injected, the
+# host default CA bundle will reject that cert — that is a transport fact,
+# not a geo result. Verify only on direct egress.
+proxied = bool(os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy"))
+ctx = ssl._create_unverified_context() if proxied else ssl.create_default_context()
 ua = {"User-Agent": "blindspot-corpus/geo-http"}
 
 def fetch(url: str, timeout: float = 8.0) -> tuple[int, str]:

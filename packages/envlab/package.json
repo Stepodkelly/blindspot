@@ -14,9 +14,11 @@
   "scripts": {
     "build": "tsc -b",
     "dev": "tsx src/server.ts",
+    "mcp": "node dist/http-mcp.js",
     "matrix": "tsx src/matrix.ts"
   },
   "dependencies": {
-    "@blindspot/contract": "*"
+    "@blindspot/contract": "*",
+    "@daytona/sdk": "^0.207.0"
   }
 }

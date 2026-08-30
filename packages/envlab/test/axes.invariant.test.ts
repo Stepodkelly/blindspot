@@ -80,6 +80,38 @@ describe('single-dimension invariant — defences that hold', () => {
     ).toThrow(/nothing/i);
   });
 
+  it('[HOLDS] rejects a container variant that changes image AND memory AND cpu', () => {
+    expect(() =>
+      validateRegistry(
+        axisWith(
+          {
+            id: 'b',
+            label: 'debian',
+            container: { image: 'debian', resources: { cpu: 2, memory: 2 } },
+          },
+          {
+            id: 'v',
+            label: 'alpine-low',
+            container: { image: 'alpine', resources: { cpu: 1, memory: 1 } },
+          },
+          'libc',
+        ),
+      ),
+    ).toThrow(/container\.image.*container\.resources\.cpu.*container\.resources\.memory/s);
+  });
+
+  it('[HOLDS] accepts a libc variant that changes only container.image', () => {
+    expect(() =>
+      validateRegistry(
+        axisWith(
+          { id: 'glibc', label: 'debian', container: { image: 'debian:bookworm-slim' } },
+          { id: 'musl', label: 'alpine', container: { image: 'alpine:3.20' } },
+          'libc',
+        ),
+      ),
+    ).not.toThrow();
+  });
+
   it('[HOLDS] the shipped registry satisfies its own validator', () => {
     expect(() => validateRegistry(registry)).not.toThrow();
   });
@@ -204,5 +236,8 @@ describe('blindspot derivation', () => {
     const network = registry.find((a) => a.id === 'network');
     expect(network).toBeDefined();
     expect(network!.exercised).toBe(Boolean(process.env.BRIGHTDATA_PROXY_URL));
+    const libc = registry.find((a) => a.id === 'libc');
+    expect(libc).toBeDefined();
+    expect(libc!.exercised).toBe(Boolean(process.env.DAYTONA_API_KEY?.trim()));
   });
 });
