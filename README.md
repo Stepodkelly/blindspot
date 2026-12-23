@@ -1,7 +1,7 @@
 # Blindspot
 
-**An agent that refuses to claim a bug is reproduced until independent
-environments disagree in a way that localizes the cause.**
+**Blindspot reruns test cases across environments to find which settings
+trigger a failure and report what remains untested.**
 
 Most reproduction tooling runs your bug in one sandbox and reports pass or
 fail. A sandbox is one point in a very large space, and a pass there is not
@@ -10,13 +10,13 @@ evidence of correctness — it is evidence that you tested one configuration.
 Blindspot takes a bug report, runs it across environments that differ by
 **exactly one declared variable each**, and returns one of four answers:
 
-- **Likely real** — it failed everywhere, so the environment does not explain it.
-- **Environment-attributed** — it failed only where one specific axis changed,
-  and that axis is named.
-- **Reproduced, unattributed** — something genuinely failed, but too few
-  configurations completed to say whether the environment explains it.
-- **Not proven** — nothing failed, followed by an explicit list of everything
-  that was never varied.
+- **Likely real** — all completed runs failed across at least two distinct configurations.
+- **Environment-attributed** — changing one setting produced a stable pass
+  in one configuration and a stable failure in another.
+- **Reproduced, unattributed** — a failure occurred, but flaky results or
+  insufficient comparisons prevented attribution.
+- **Not proven** — no program failure was established. Errors in the test
+  harness are reported separately.
 
 The last two are the point. Agreement between two environments is only
 coverage, not evidence, and correlated blind spots produce agreement that
@@ -30,10 +30,10 @@ Intake pulls a live bug report and extracts a structured brief. When the page
 structure changes underneath it, the agent rewrites its own extraction
 selectors, re-fetches, and records the repair rather than failing silently.
 
-Execution fans out across the axis registry, varying one declared variable at a
-time. Locale, timezone, and thread stack size run today. Network egress is
-declared and wired for residential proxies but inert without a credential, and
-every verdict says so rather than quietly omitting the axis.
+The [runner](packages/envlab/src/runner.ts) runs configurations concurrently,
+varying one setting at a time. Local tests cover locale, time zone and thread
+stack size. [Daytona sandboxes](packages/envlab/src/daytona.ts) let the runner
+compare Python versions, libc implementations, memory limits and CPU counts.
 
 The verdict is a pure function over the results and the registry. Nothing
 irreversible happens without a human approval step.
@@ -72,10 +72,10 @@ disagreement means.
 small default thread stack. It reproduces the same class of failure without
 being musl, and every verdict citing it says so.
 
-**Most axes are declared but not exercised.** libc, architecture, page size,
-filesystem case sensitivity, memory, and CPU count cannot be varied from a
-single process on one machine. They are in the registry precisely so they show
-up in the blindspot list rather than being quietly forgotten.
+**Daytona is optional.** Set `DAYTONA_API_KEY` in the server environment
+before startup to enable sandbox runs. Without a key, the runner lists
+those settings as untested and skips the sandbox runs. CPU architecture,
+page size and filesystem case sensitivity remain untested on both backends.
 
 **The network axis needs credentials.** Without `BRIGHTDATA_PROXY_URL` it is
 unexercised and reported as such.
@@ -118,8 +118,8 @@ prediction the adversary made that turned out to be wrong.
 
 ```bash
 npm install
-npm test        # 216 tests across 7 files
 npm run build
+npm test        # 227 tests across 8 files
 
 node packages/server/dist/index.js          # HTTP bridge on :8787
 npm run dev -w @blindspot/ui                # interface on :5173

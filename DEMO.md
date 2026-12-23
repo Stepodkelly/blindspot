@@ -7,6 +7,10 @@ The last beat is the one to land. Anything can show a green check.
 
 ## Before you start
 
+Build the workspaces with `npm run build` after installing dependencies.
+For the local walkthrough, start the server with `DAYTONA_API_KEY` and
+`BRIGHTDATA_PROXY_URL` unset. Enabling either changes which settings are tested.
+
 ```bash
 node packages/server/dist/index.js     # :8787 — leave running
 npm run dev -w @blindspot/ui           # :5173
@@ -30,8 +34,8 @@ with it. Keep it in its own window.
 > correctness — it's evidence you tested one configuration.
 >
 > Blindspot runs the bug across environments that differ by exactly one declared
-> variable, and it refuses to claim a reproduction until two of them disagree in
-> a way that names the cause.
+> variable. A failure can establish reproduction. Identifying a trigger
+> requires a stable pass and failure under different values of that variable.
 
 ## 2 · Intake, and the page changes underneath it (90s)
 
@@ -131,7 +135,7 @@ Click **Post finding**. Nothing posts until a human confirms.
 > you do have grounds is its own kind of dishonesty, and it's the one a rule set
 > built to prevent overclaiming will never catch on its own.
 
-> 216 tests. The write-up is in `FINDINGS.md`.
+> The suite has 227 tests. See the [findings](packages/envlab/test/FINDINGS.md).
 
 ---
 
@@ -160,10 +164,9 @@ No. `ulimit -s 128` approximates musl's small default thread stack. Same class
 of failure, not the same libc — and every verdict citing it says "simulated."
 
 **Why so many unexercised axes?**
-They can't be varied from one process on one machine. They're in the registry
-so they appear in the blindspot list instead of being quietly forgotten. An
-axis nobody declared is a blind spot; an axis declared and listed as untested
-is a known limit.
+The local demo skips Python version, libc, memory and CPU comparisons
+because they require Daytona sandboxes. Network tests need a proxy.
+Each verdict lists the settings that went untested and explains why.
 
 **What if both environments are wrong the same way?**
 Then they agree, and the tool reports `not_proven` with the untested list —
